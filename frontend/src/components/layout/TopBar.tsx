@@ -1,7 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Search, Bell, ChevronDown, LogOut, UserRound } from 'lucide-react';
+import { Search, Bell, BellRing, ChevronDown, LogOut, MonitorSmartphone, UserRound, X } from 'lucide-react';
 import { UserRole } from '../../types';
+import { Toggle } from '../ui/Toggle';
+import { useAlerts } from '../../data/useAlerts';
+import type { Alert } from '../../data/api';
+import { clipLabel } from '../../data/clipId';
+import { popupState, turnPopupsOff, turnPopupsOn, type PopupState } from '../../data/push';
+
+const POPUP_HINT: Record<PopupState | 'busy', string> = {
+  on: 'Critical incidents pop up even when this tab is closed',
+  off: 'Turn on to get popups when this tab is closed',
+  blocked: 'Blocked in your browser settings for this site',
+  unavailable: 'Not set up on the server yet',
+  unsupported: 'This browser cannot show popups',
+  busy: 'Checking…',
+};
+
+function timeAgo(iso: string): string {
+  const minutes = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
 
 // Figma: v2/Top bar — global search, notifications and account.
 
@@ -53,16 +76,74 @@ export function TopBar({ role }: { role: UserRole }) {
   const onSearchPage = location.pathname === '/staff/search';
 
   const [query, setQuery] = useState(onSearchPage ? params.get('q') ?? '' : '');
-  const [notifs, setNotifs] = useState(NOTIFICATIONS[role]);
+  const [demoNotifs, setDemoNotifs] = useState(NOTIFICATIONS[role]);
   const [bellOpen, setBellOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+
+  const alertFeed = useAlerts();
+  const live = alertFeed.source === 'live';
+  const [dismissedToast, setDismissedToast] = useState<number | null>(null);
+  const toast = alertFeed.latest && alertFeed.latest.id !== dismissedToast ? alertFeed.latest : null;
+  const closeToast = () => setDismissedToast(alertFeed.latest?.id ?? null);
+  const [popups, setPopups] = useState<PopupState | 'busy'>('busy');
 
   const bellRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   useOutsideClose(bellOpen, () => setBellOpen(false), [bellRef]);
   useOutsideClose(menuOpen, () => setMenuOpen(false), [menuRef]);
 
-  const unread = notifs.filter((n) => n.unread).length;
+  // A toast for each alert that arrives while the page is open, for 8 s.
+  useEffect(() => {
+    const id = alertFeed.latest?.id;
+    if (id === undefined) return;
+    const t = setTimeout(() => setDismissedToast(id), 8000);
+    return () => clearTimeout(t);
+  }, [alertFeed.latest]);
+
+  // Popup state is only needed once the bell is opened.
+  useEffect(() => {
+    if (!bellOpen || !live) return;
+    popupState().then(setPopups).catch(() => setPopups('unavailable'));
+  }, [bellOpen, live]);
+
+  async function togglePopups() {
+    const turnOn = popups !== 'on';
+    setPopups('busy');
+    try {
+      setPopups(await (turnOn ? turnPopupsOn() : turnPopupsOff()));
+    } catch {
+      setPopups(await popupState().catch(() => 'unavailable' as const));
+    }
+  }
+
+  function openAlert(alert: Alert) {
+    setBellOpen(false);
+    closeToast();
+    if (!alert.acknowledgedAt) alertFeed.acknowledge(alert.id).catch(() => {});
+    navigate(`/incidents/${alert.incident.id}`);
+  }
+
+  const notifs: Notification[] = live
+    ? alertFeed.alerts.map((a) => ({
+        id: a.id,
+        bold: a.kind === 'critical_incident' ? 'Critical: ' : 'Escalated: ',
+        text: `${a.incident.type} · ${a.incident.location} · ${clipLabel(String(a.incident.id))}`,
+        time: timeAgo(a.createdAt),
+        unread: !a.acknowledgedAt,
+      }))
+    : demoNotifs;
+  const unread = live ? alertFeed.unacknowledged : demoNotifs.filter((n) => n.unread).length;
+
+  function markAllRead() {
+    if (live) alertFeed.acknowledgeAll().catch(() => {});
+    else setDemoNotifs((ns) => ns.map((n) => ({ ...n, unread: false })));
+  }
+
+  function clickNotification(id: number) {
+    const alert = live ? alertFeed.alerts.find((a) => a.id === id) : undefined;
+    if (alert) openAlert(alert);
+    else setDemoNotifs((ns) => ns.map((x) => (x.id === id ? { ...x, unread: false } : x)));
+  }
 
   function submitSearch(e: React.FormEvent) {
     e.preventDefault();
@@ -124,18 +205,19 @@ export function TopBar({ role }: { role: UserRole }) {
               <button
                 type="button"
                 disabled={unread === 0}
-                onClick={() => setNotifs((ns) => ns.map((n) => ({ ...n, unread: false })))}
+                onClick={markAllRead}
                 className="cursor-pointer border-none bg-transparent p-0 text-[12px] font-medium text-brand hover:underline disabled:cursor-default disabled:text-faint disabled:no-underline"
               >
                 Mark all read
               </button>
             </div>
-            <ul className="m-0 list-none p-[6px]">
+            <ul className="thin-scroll m-0 max-h-[360px] list-none overflow-y-auto p-[6px]">
+              {notifs.length === 0 && <li className="px-[10px] py-[12px] text-[12px] text-muted">No alerts yet.</li>}
               {notifs.map((n) => (
                 <li key={n.id}>
                   <button
                     type="button"
-                    onClick={() => setNotifs((ns) => ns.map((x) => (x.id === n.id ? { ...x, unread: false } : x)))}
+                    onClick={() => clickNotification(n.id)}
                     className="flex w-full cursor-pointer gap-[10px] rounded-[6px] border-none bg-transparent px-[10px] py-[8px] text-left transition-colors hover:bg-head"
                   >
                     <span className="flex h-[18px] w-[7px] shrink-0 items-center">
@@ -152,9 +234,36 @@ export function TopBar({ role }: { role: UserRole }) {
                 </li>
               ))}
             </ul>
+            {live && (
+              <div className="flex items-center gap-[10px] border-t border-line-soft px-[16px] py-[10px]">
+                <MonitorSmartphone size={15} className="shrink-0 text-muted" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[12px] font-medium text-ink">Desktop popups on this PC</span>
+                  <span className="block text-[11px] text-muted">{POPUP_HINT[popups]}</span>
+                </span>
+                {(popups === 'on' || popups === 'off') && (
+                  <Toggle checked={popups === 'on'} onChange={togglePopups} label="Desktop popups on this PC" />
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
+
+      {/* New alert toast */}
+      {toast && (
+        <div role="status" className="v2-pop-in fixed right-[24px] bottom-[24px] z-[1100] flex w-[340px] items-start gap-[10px] rounded-[10px] border border-line bg-white p-[14px] shadow-[0_12px_32px_rgba(18,26,43,0.16)]">
+          <BellRing size={18} className={`mt-[1px] shrink-0 ${toast.kind === 'critical_incident' ? 'text-danger' : 'text-brand'}`} />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[13px] font-medium text-ink">
+              {toast.kind === 'critical_incident' ? 'Critical incident' : 'Escalated to admins'} {clipLabel(String(toast.incident.id))}
+            </span>
+            <span className="block truncate text-[12px] text-muted">{toast.incident.type} · {toast.incident.location}</span>
+          </span>
+          <button type="button" onClick={() => openAlert(toast)} className="cursor-pointer border-none bg-transparent p-0 text-[12px] font-medium text-brand hover:underline">View</button>
+          <button type="button" aria-label="Close" onClick={() => closeToast()} className="cursor-pointer border-none bg-transparent p-0 text-muted hover:text-ink"><X size={14} /></button>
+        </div>
+      )}
 
       {/* Account */}
       <div ref={menuRef} className="relative">

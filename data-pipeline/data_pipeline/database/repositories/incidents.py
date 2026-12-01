@@ -103,7 +103,7 @@ def list_incidents(
 
 
 def get_incident(db: Session, incident_id: int) -> Incident | None:
-    """Read one incident with its detections, VLM results and review loaded.
+    """Read one incident with detections, VLM results, review and settlement.
 
     Args:
         db: Session whose transaction is managed by the caller.
@@ -120,6 +120,7 @@ def get_incident(db: Session, incident_id: int) -> Incident | None:
             selectinload(Incident.detections),
             selectinload(Incident.vlm_results),
             joinedload(Incident.review),
+            joinedload(Incident.settlement),
         )
     )
     return db.scalars(statement).one_or_none()

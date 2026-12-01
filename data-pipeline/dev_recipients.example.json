@@ -1,0 +1,16 @@
+[
+  {
+    "name": "Admin Example",
+    "email": "admin@example.com",
+    "role": "admin",
+    "staff_id": "S0001",
+    "date_of_birth": "1990-01-01"
+  },
+  {
+    "name": "Staff Example",
+    "email": "staff@example.com",
+    "role": "member",
+    "staff_id": "S0002",
+    "date_of_birth": "1992-05-17"
+  }
+]

@@ -10,6 +10,9 @@ from sqlalchemy.orm import sessionmaker
 from data_pipeline.api.app import create_app
 from data_pipeline.api.database import get_db
 from data_pipeline.database.models import (
+    Alert,
+    AlertAudience,
+    AlertKind,
     Incident,
     Severity,
     VLMAssessment,
@@ -123,6 +126,19 @@ def test_anomaly_window_opens_extends_and_records_confirmation(
     assert (box.bbox_x2, box.bbox_y2) == pytest.approx((0.5, 0.5))
 
 
+def test_a_new_critical_incident_raises_one_alert(postgres_session, recorder, tmp_path):
+    # Unattended items are critical by default; extending does not alert again.
+    recorder(candidate(tmp_path, "event_a", 40.0), screened("anomaly"))
+    recorder(candidate(tmp_path, "event_b", 50.0), screened("anomaly"))
+
+    incident = postgres_session.scalars(select(Incident)).one()
+    alert = postgres_session.scalars(select(Alert)).one()
+    assert alert.incident_id == incident.id
+    assert alert.kind == AlertKind.CRITICAL_INCIDENT
+    assert alert.audience == AlertAudience.ALL
+    assert alert.notified_at is None
+
+
 def test_gap_longer_than_quiet_time_opens_a_new_incident(
     postgres_session, recorder, tmp_path
 ):
@@ -139,7 +155,9 @@ def test_evidence_endpoints_serve_only_files_under_the_recordings_root(
 ):
     recorder(candidate(tmp_path, "event_a", 40.0), screened("anomaly"))
     incident = postgres_session.scalars(select(Incident)).one()
-    app = create_app(os.environ["TEST_DATABASE_URL"], recorder.storage_root)
+    app = create_app(
+        os.environ["TEST_DATABASE_URL"], recorder.storage_root, background_jobs=False
+    )
 
     def override_get_db():
         yield postgres_session

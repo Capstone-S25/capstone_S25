@@ -27,12 +27,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from data_pipeline.database.models import (
+    AlertKind,
     Detection,
     Incident,
     Severity,
     VLMAssessment,
     VLMResult,
 )
+from data_pipeline.database.repositories.alerts import raise_alert
 
 logger = logging.getLogger(__name__)
 
@@ -208,6 +210,9 @@ class IncidentRecorder:
                     incident.evidence_clip_path = (
                         f"evidence/{camera}/incident_{incident.id:08d}.mp4"
                     )
+                    if incident.severity == Severity.CRITICAL:
+                        # Everyone is told straight away (Notifications sheet).
+                        raise_alert(db, incident.id, AlertKind.CRITICAL_INCIDENT)
                 else:
                     incident.last_anomaly_at = max(incident.last_anomaly_at, at)
                     incident.evidence_end_at = max(incident.evidence_end_at, at)

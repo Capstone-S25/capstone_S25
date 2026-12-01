@@ -21,6 +21,9 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from data_pipeline.database.models import (
+    AUDIENCE_FOR,
+    Alert,
+    AlertKind,
     Detection,
     Incident,
     Review,
@@ -77,7 +80,7 @@ def seed_test_data(
 
     Every location, camera, event type and severity appears. About half
     the incidents are reviewed with a mix of outcomes, and two escalated
-    ones are settled. Each incident has 2-5 detections; when there are
+    ones are settled. Critical and escalated incidents have their alerts. Each incident has 2-5 detections; when there are
     three or more, the last is an unflagged passer-by. VLM embeddings of
     the same event type lie close together, so similar incidents match
     by type.
@@ -167,7 +170,41 @@ def seed_test_data(
 
     db.add_all(incidents)
     db.flush()
+    db.add_all(_alerts(incidents))
+    db.flush()
     return incidents
+
+
+def _alerts(incidents: list[Incident]) -> list[Alert]:
+    """The alerts these incidents would have raised, already sent.
+
+    notified_at is set so starting the API does not email or pop up old news.
+    """
+    alerts = []
+    for incident in incidents:
+        if incident.severity == Severity.CRITICAL:
+            raised = incident.first_anomaly_at + timedelta(minutes=1)
+            alerts.append(
+                Alert(
+                    incident_id=incident.id,
+                    kind=AlertKind.CRITICAL_INCIDENT,
+                    audience=AUDIENCE_FOR[AlertKind.CRITICAL_INCIDENT],
+                    created_at=raised,
+                    notified_at=raised,
+                )
+            )
+        if incident.review and incident.review.outcome == ReviewOutcome.ESCALATED:
+            raised = incident.review.created_at
+            alerts.append(
+                Alert(
+                    incident_id=incident.id,
+                    kind=AlertKind.ESCALATION,
+                    audience=AUDIENCE_FOR[AlertKind.ESCALATION],
+                    created_at=raised,
+                    notified_at=raised,
+                )
+            )
+    return alerts
 
 
 def _detections(

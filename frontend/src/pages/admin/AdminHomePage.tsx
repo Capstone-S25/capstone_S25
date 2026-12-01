@@ -1,14 +1,18 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CircleCheck, MapPin, Clock, UserRound, Play, ArrowRight, Sparkles, MessageSquareQuote, Inbox, Camera as CameraIcon } from 'lucide-react';
+import { CircleCheck, CircleMinus, MapPin, Clock, UserRound, Play, ArrowRight, Sparkles, MessageSquareQuote, Inbox, Pencil, Camera as CameraIcon } from 'lucide-react';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { StatusPill } from '../../components/ui/Badge';
 import { SEVERITY_TONE, SEVERITY_DOT } from '../../components/ui/tones';
 import { Button } from '../../components/ui/Button';
 import { BarMeter, ClipId, ClipThumb, FieldLabel, Kpi, SectionTitle } from '../../components/ui/Primitives';
 import { INPUT_CLASS } from '../../components/ui/Modal';
-import { MOCK_CAMERAS, MOCK_INCIDENTS, MOCK_STAFF } from '../../data/mock';
+import { MOCK_CAMERAS, MOCK_STAFF } from '../../data/mock';
 import { clipLabel } from '../../data/clipId';
+import { editSettlement, settleIncident, type SettleOutcome } from '../../data/api';
+import { useEscalations } from '../../data/useEscalations';
+import SettleModal from '../../components/modals/SettleModal';
+import type { Incident } from '../../types';
 import { EditWidgetsButton, PanelCloseButton, SidePanel, ViewAll, WidgetEditor, WidgetSection } from '../../components/ui/Widgets';
 import { useWidgetLayout, type WidgetConfig, type WidgetMeta } from '../../components/ui/useWidgetLayout';
 
@@ -42,9 +46,14 @@ const LAYOUT_KEY = 'insight.adminHomeWidgets';
 
 export default function AdminHomePage() {
   const navigate = useNavigate();
-  const [open, setOpen] = useState(() => MOCK_INCIDENTS.filter((i) => i.outcome === 'Escalated'));
-  const [resolved, setResolved] = useState(() => MOCK_INCIDENTS.filter((i) => i.outcome === 'Accepted').slice(0, 2));
-  const [selectedId, setSelectedId] = useState(open[0]?.id ?? '');
+  const escalations = useEscalations();
+  const live = escalations.source === 'live';
+  // Demo mode only: cases settled on this page, since there is no API to save them.
+  const [demoSettled, setDemoSettled] = useState<Incident[]>([]);
+  const open = live ? escalations.open : escalations.open.filter((i) => !demoSettled.some((d) => d.id === i.id));
+  const resolved = live ? escalations.settled.slice(0, 4) : [...demoSettled, ...escalations.settled].slice(0, 4);
+  const [settleTarget, setSettleTarget] = useState<Incident | null>(null);
+  const [selectedId, setSelectedId] = useState('');
   const [assignments, setAssignments] = useState<Record<string, string>>({});
   const [panelOpen, setPanelOpen] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -56,21 +65,34 @@ export default function AdminHomePage() {
 
   const current = open.find((i) => i.id === selectedId) ?? open[0] ?? null;
 
-  function resolveCurrent() {
-    if (!current) return;
-    const idx = open.findIndex((i) => i.id === current.id);
-    const next = open.filter((i) => i.id !== current.id);
-    setOpen(next);
-    setResolved((r) => [current, ...r].slice(0, 4));
-    setSelectedId(next[Math.min(idx, next.length - 1)]?.id ?? '');
+  // Settle a case (#25) or edit an existing settlement (#26).
+  async function saveSettlement(outcome: SettleOutcome, notes: string) {
+    const target = settleTarget;
+    if (!target) return;
+    if (live && target.apiId !== undefined) {
+      if (target.settlement) await editSettlement(target.settlement.id, outcome, notes);
+      else await settleIncident(target.apiId, outcome, notes);
+      await escalations.refresh();
+    } else if (!target.settlement) {
+      setDemoSettled((d) => [target, ...d]);
+    }
+    if (target.id === current?.id) {
+      const idx = open.findIndex((i) => i.id === target.id);
+      const next = open.filter((i) => i.id !== target.id);
+      setSelectedId(next[Math.min(idx, next.length - 1)]?.id ?? '');
+    }
   }
 
   return (
     <AppLayout role="admin" activePath="/admin/home" variant="bare">
       <section className="thin-scroll flex min-w-0 flex-1 flex-col gap-[16px] overflow-y-auto px-[28px] pt-[20px] pb-[24px]">
         <div className="flex w-full shrink-0 items-start border-b border-line-soft pb-[16px]">
-          <Kpi first value={String(open.length)} label="Escalated to you" trend="up-bad" note="1 more than yesterday" />
-          <Kpi value="9" label="Dismissed this week" trend="up-bad" note="2 more than last week" />
+          <Kpi first value={String(live ? escalations.counts.open : open.length)} label="Escalated to you" trend="up-bad" note={live ? 'Waiting to be settled' : '1 more than yesterday'} />
+          {live ? (
+            <Kpi value={String(escalations.counts.settled)} label="Escalations settled" trend="up-good" note="Resolved or dismissed by an admin" />
+          ) : (
+            <Kpi value="9" label="Dismissed this week" trend="up-bad" note="2 more than last week" />
+          )}
           <Kpi value="6" extra="/ 8" label="Cameras online" trend="down-bad" note="2 offline since 6:12 PM" />
         </div>
 
@@ -84,15 +106,27 @@ export default function AdminHomePage() {
                 {assignments[current.id] ? `Assigned · ${STAFF_MAP[assignments[current.id]]}` : 'Unassigned'}
               </StatusPill>
               <div className="flex-1" />
-              <Button variant="primary" icon={<CircleCheck size={16} strokeWidth={1.75} />} onClick={resolveCurrent}>Mark resolved</Button>
+              <Button variant="primary" icon={<CircleCheck size={16} strokeWidth={1.75} />} onClick={() => setSettleTarget(current)}>Settle</Button>
             </div>
 
             <div className="flex w-full shrink-0 flex-wrap items-center gap-x-[20px] gap-y-[6px] text-[12px] text-brand-faded">
               <span className="flex items-center gap-[6px]"><MapPin size={14} />{current.location} · {camLabel(current.camId)}</span>
               <span className="flex items-center gap-[6px]"><Clock size={14} />{fmtDate(current.dateTime)}, {fmtTime(current.dateTime)} · {current.duration ?? '—'}</span>
-              <span className="flex items-center gap-[6px]"><UserRound size={14} />Escalated by {current.assignedTo ? STAFF_MAP[current.assignedTo] : 'staff'}</span>
+              <span className="flex items-center gap-[6px]"><UserRound size={14} />Escalated by {current.reviewedBy ?? (current.assignedTo ? STAFF_MAP[current.assignedTo] : 'staff')}</span>
             </div>
 
+            {current.clipUrl ? (
+              <video
+                key={current.clipUrl}
+                src={current.clipUrl}
+                poster={current.thumbnailUrl}
+                controls
+                loop
+                muted
+                playsInline
+                className="aspect-[16/9] w-full shrink-0 rounded-[6px] bg-dark object-contain"
+              />
+            ) : (
             <ClipThumb seed={current.id.length} className="aspect-[16/9] w-full shrink-0 rounded-[6px]" iconSize={0}>
               <span className="absolute top-[12px] left-[12px] rounded-[4px] bg-[rgba(27,35,52,0.75)] px-[8px] py-[4px] text-[11px] font-medium text-white">
                 {camLabel(current.camId).toUpperCase()} · {fmtTime(current.dateTime)} · {clipLabel(current.id)}
@@ -101,6 +135,7 @@ export default function AdminHomePage() {
                 <Play size={22} fill="currentColor" className="ml-[3px]" />
               </button>
             </ClipThumb>
+            )}
 
             <div className="flex w-full shrink-0 items-start gap-[32px] border-t border-line-soft pt-[16px]">
               <div className="flex min-w-0 flex-1 flex-col gap-[6px]">
@@ -186,14 +221,36 @@ export default function AdminHomePage() {
 
                 {w.id === 'resolved' && (
                   <>
-                    <div className="pb-[4px]"><SectionTitle action={wi === 0 ? closeBtn : undefined}>Recently resolved</SectionTitle></div>
+                    <div className="pb-[4px]"><SectionTitle meta={live ? `${escalations.counts.settled} settled` : undefined} action={wi === 0 ? closeBtn : undefined}>Recently settled</SectionTitle></div>
+                    {resolved.length === 0 && <p className="m-0 py-[4px] text-[12px] text-muted">Nothing settled yet.</p>}
                     {resolved.map((inc) => (
-                      <div key={inc.id} className="flex items-center gap-[10px] px-[8px] py-[2px]">
-                        <CircleCheck size={15} className="shrink-0 text-success" />
+                      <div key={inc.id} className="group flex items-center gap-[10px] px-[8px] py-[2px]">
+                        {inc.settlement?.outcome === 'Dismissed'
+                          ? <CircleMinus size={15} className="shrink-0 text-neutral" />
+                          : <CircleCheck size={15} className="shrink-0 text-success" />}
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[12px] font-medium text-ink">{inc.type} · {inc.location}</span>
-                          <span className="flex items-center gap-[6px] text-[11px] text-muted"><ClipId id={inc.id} />· {fmtDate(inc.dateTime)}</span>
+                          <span className="flex items-center gap-[6px] text-[11px] text-muted">
+                            <ClipId id={inc.id} />
+                            <span className="truncate">
+                              {inc.settlement
+                                ? `· ${inc.settlement.outcome} by ${inc.settlement.settledBy} · ${fmtDate(inc.settlement.settledAt)}${inc.settlement.editedAt ? ' · edited' : ''}`
+                                : `· ${fmtDate(inc.dateTime)}`}
+                            </span>
+                          </span>
+                          {inc.settlement?.notes && <span className="block truncate text-[11px] text-ink-2">“{inc.settlement.notes}”</span>}
                         </span>
+                        {live && inc.settlement && (
+                          <button
+                            type="button"
+                            aria-label={`Edit settlement for clip ${clipLabel(inc.id)}`}
+                            title="Edit settlement"
+                            onClick={() => setSettleTarget(inc)}
+                            className="flex size-[26px] shrink-0 cursor-pointer items-center justify-center rounded-[6px] border-none bg-transparent text-muted transition-colors hover:bg-white hover:text-ink"
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        )}
                       </div>
                     ))}
                   </>
@@ -253,6 +310,8 @@ export default function AdminHomePage() {
           </>
         )}
       </SidePanel>
+
+      <SettleModal isOpen={settleTarget !== null} incident={settleTarget} onClose={() => setSettleTarget(null)} onConfirm={saveSettlement} />
     </AppLayout>
   );
 }

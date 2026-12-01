@@ -1,12 +1,25 @@
 import os
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
 
 from data_pipeline.api.app import create_app
-from data_pipeline.api.database import get_db
+from data_pipeline.api.database import get_db, get_session_scope
 from scripts.seed_test_data import seed_test_data
+
+
+def scope_using(session):
+    """A session scope that reuses the test session instead of opening one."""
+
+    @contextmanager
+    def scope():
+        yield session
+        session.flush()
+        session.expire_all()
+
+    return scope
 
 
 @pytest.fixture
@@ -33,7 +46,11 @@ def recordings_dir(tmp_path):
 @pytest.fixture
 def client(postgres_session, seeded, recordings_dir):
     """API client whose requests use the seeded test session."""
-    app = create_app(os.environ["TEST_DATABASE_URL"], storage_root=recordings_dir)
+    app = create_app(
+        os.environ["TEST_DATABASE_URL"],
+        storage_root=recordings_dir,
+        background_jobs=False,
+    )
 
     def override_get_db():
         yield postgres_session
@@ -41,5 +58,9 @@ def client(postgres_session, seeded, recordings_dir):
         postgres_session.expire_all()
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_scope] = lambda: scope_using(postgres_session)
+    # A short alert stream, so tests reading it to the end finish quickly.
+    app.state.alert_poll_seconds = 0.05
+    app.state.alert_stream_seconds = 0.3
     with TestClient(app) as test_client:
         yield test_client

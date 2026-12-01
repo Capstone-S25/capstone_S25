@@ -13,7 +13,7 @@ def test_built_dashboard_is_served_with_client_side_routes(tmp_path, monkeypatch
     (dist / "assets/app.js").write_text("console.log(1)")
     (tmp_path / "secret.txt").write_text("outside")
     monkeypatch.setenv("DASHBOARD_DIR", str(dist))
-    with TestClient(create_app(URL)) as client:
+    with TestClient(create_app(URL, background_jobs=False)) as client:
         assert "dashboard" in client.get("/").text
         # React routes are not files; they get the app shell.
         assert "dashboard" in client.get("/staff/home").text
@@ -25,5 +25,5 @@ def test_built_dashboard_is_served_with_client_side_routes(tmp_path, monkeypatch
 
 def test_without_a_dashboard_folder_only_the_api_exists(monkeypatch):
     monkeypatch.delenv("DASHBOARD_DIR", raising=False)
-    with TestClient(create_app(URL)) as client:
+    with TestClient(create_app(URL, background_jobs=False)) as client:
         assert client.get("/staff/home").status_code == 404

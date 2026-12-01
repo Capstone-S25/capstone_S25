@@ -28,6 +28,26 @@ export interface Incident {
   live?: boolean;
   /** The incident's numeric id in the API, absent for demo data. */
   apiId?: number;
+  /** Who reviewed it and when, for incidents from the API. */
+  reviewedBy?: string;
+  reviewedAt?: string;
+  /** An admin's settlement of an escalated incident, from the API. */
+  settlement?: Settlement;
+  /** The review's id in the API, for editing it. */
+  reviewId?: number;
+  /** When someone asked the AI to check the clip again, while it is waiting. */
+  rerunRequestedAt?: string;
+}
+
+export type SettlementOutcome = 'Resolved' | 'Dismissed';
+
+export interface Settlement {
+  id: number;
+  outcome: SettlementOutcome;
+  notes?: string;
+  settledBy: string;
+  settledAt: string;
+  editedAt?: string;
 }
 
 export interface Camera {

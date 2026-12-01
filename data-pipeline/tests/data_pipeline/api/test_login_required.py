@@ -12,16 +12,19 @@ def test_every_route_uses_the_login_dependency(client, seeded):
     routes = [
         (
             method.upper(),
-            path.replace("{incident_id}", str(seeded[0].id)).replace(
-                "{review_id}", "1"
-            ),
+            path.replace("{incident_id}", str(seeded[0].id))
+            .replace("{review_id}", "1")
+            .replace("{settlement_id}", "1")
+            .replace("{alert_id}", "1")
+            .replace("{report_id}", "1"),
         )
         for path, operations in paths.items()
         for method in operations
     ]
     client.app.dependency_overrides[get_current_user] = reject_login
 
-    assert len(routes) == 10  # 9 from Person B plus the thumbnail
+    # Person B's 24 APIs, the popup public key and the thumbnail.
+    assert len(routes) == 26
     for method, path in routes:
         response = client.request(method, path, json={})
         assert response.status_code == 401, (method, path)

@@ -13,7 +13,8 @@ from data_pipeline.api.schemas.reviews import (
     ReviewUpdate,
     VLMHint,
 )
-from data_pipeline.database.models import ReviewOutcome, Severity
+from data_pipeline.database.models import AlertKind, ReviewOutcome, Severity
+from data_pipeline.database.repositories import alerts as alert_repository
 from data_pipeline.database.repositories import incidents as incident_repository
 from data_pipeline.database.repositories import reviews as repository
 
@@ -78,7 +79,7 @@ def submit_review(
     """Submit the review for an incident (#22).
 
     Each incident has one review; change it with PATCH /reviews/{id}.
-    TODO: Alert admins about escalated incidents (Notifications sheet).
+    Escalating raises an alert for admins (Notifications sheet).
     """
     if not incident_repository.incident_exists(db, incident_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Incident not found")
@@ -95,6 +96,8 @@ def submit_review(
             status.HTTP_409_CONFLICT,
             "Incident already reviewed; edit the existing review instead",
         )
+    if review.outcome == ReviewOutcome.ESCALATED:
+        alert_repository.raise_alert(db, incident_id, AlertKind.ESCALATION)
     return Review.model_validate(review)
 
 
@@ -119,4 +122,7 @@ def edit_review(
             "Incident is already settled, so it must stay escalated",
         )
     review = repository.update_review(db, review, updated_by=user.id, **changes)
+    if changes.get("outcome") == ReviewOutcome.ESCALATED:
+        # Once per incident: re-escalating does not alert admins again.
+        alert_repository.raise_alert(db, review.incident_id, AlertKind.ESCALATION)
     return Review.model_validate(review)

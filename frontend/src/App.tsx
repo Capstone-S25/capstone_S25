@@ -17,6 +17,7 @@ import AdminHomePage from './pages/admin/AdminHomePage';
 import WorkloadSummaryPage from './pages/admin/WorkloadSummaryPage';
 import MonitoringRulesPage from './pages/admin/MonitoringRulesPage';
 import AdminCamerasPage from './pages/admin/AdminCamerasPage';
+import IncidentPage from './pages/IncidentPage';
 
 export default function App() {
   return (
@@ -39,6 +40,9 @@ export default function App() {
         <Route path="/admin/workload" element={<WorkloadSummaryPage />} />
         <Route path="/admin/rules"    element={<MonitoringRulesPage />} />
         <Route path="/admin/cameras"  element={<AdminCamerasPage />} />
+
+        {/* Links from alerts, emails and reports */}
+        <Route path="/incidents/:id" element={<IncidentPage />} />
 
         {/* Default */}
         <Route path="*" element={<Navigate to="/login" replace />} />

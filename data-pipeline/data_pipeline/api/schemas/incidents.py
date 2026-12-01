@@ -3,6 +3,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from data_pipeline.api.schemas.escalations import Settlement
 from data_pipeline.api.schemas.reviews import Review
 from data_pipeline.database import models
 from data_pipeline.database.models import ReviewOutcome, Severity, VLMAssessment
@@ -135,6 +136,6 @@ class IncidentDetail(BaseModel):
     vlm_history: list[VLMVerdict] = Field(default_factory=list)
     vlm_rerun_requested_at: datetime | None
     review: Review | None
-    # TODO: Fill in with the settle (#25) and audit trail work.
-    settlement: None = None
+    settlement: Settlement | None = None
+    # TODO: Fill in from Person A's audit trail.
     edit_history: list[dict] = Field(default_factory=list)

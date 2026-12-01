@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 
 from data_pipeline.api.auth import CurrentUser, get_current_user
 from data_pipeline.api.database import get_db
+from data_pipeline.api.dates import day_range
+from data_pipeline.api.schemas.escalations import Settlement
 from data_pipeline.api.schemas.incidents import (
     CameraRef,
     Detection,
@@ -31,11 +33,6 @@ router = APIRouter(
 DbSession = Annotated[Session, Depends(get_db)]
 
 
-def _start_of_day(day: date) -> datetime:
-    # TODO: Use the site's time zone once settings exist; days are UTC for now.
-    return datetime.combine(day, time.min, tzinfo=UTC)
-
-
 @router.get("", response_model=IncidentPage)
 def list_incidents(
     db: DbSession,
@@ -50,11 +47,7 @@ def list_incidents(
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> IncidentPage:
     """List incidents, newest first (API List #15)."""
-    if date_from and date_to and date_from > date_to:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "date_from must be on or before date_to",
-        )
+    occurred_from, occurred_before = day_range(date_from, date_to)
     rows, total = repository.list_incidents(
         db,
         location_id=location_id,
@@ -62,10 +55,8 @@ def list_incidents(
         event_type=event_type,
         severity=severity,
         outcome=outcome,
-        occurred_from=_start_of_day(date_from) if date_from else None,
-        occurred_before=(
-            _start_of_day(date_to + timedelta(days=1)) if date_to else None
-        ),
+        occurred_from=occurred_from,
+        occurred_before=occurred_before,
         limit=page_size,
         offset=(page - 1) * page_size,
     )
@@ -113,6 +104,11 @@ def get_incident(db: DbSession, incident_id: int) -> IncidentDetail:
         ],
         vlm_rerun_requested_at=incident.vlm_rerun_requested_at,
         review=Review.model_validate(incident.review) if incident.review else None,
+        settlement=(
+            Settlement.model_validate(incident.settlement)
+            if incident.settlement
+            else None
+        ),
     )
 
 
