@@ -86,6 +86,10 @@ def dispatch_alerts(
             ]
             for audience in {m[0] for m in messages}
         }
+        recipients_for = {
+            audience: list_recipients(db, admins_only=audience == AlertAudience.ADMINS)
+            for audience in subscriptions
+        }
 
     gone: set[str] = set()
     for audience, alert_id, title, body, link in messages:
@@ -101,9 +105,7 @@ def dispatch_alerts(
                     continue
                 if send_push(settings, sub, payload) == push_module.PushResult.GONE:
                     gone.add(sub.endpoint)
-        recipients = list_recipients(
-            settings.recipients_file, admins_only=audience == AlertAudience.ADMINS
-        )
+        recipients = recipients_for[audience]
         if not recipients:
             logger.info("Alert %s: no email recipients set up", alert_id)
         for recipient in recipients:
@@ -198,6 +200,7 @@ def make_scheduled_reports(
     today = today or datetime.now(UTC).date()
     made: list[Report] = []
     with scope() as db:
+        admins = list_recipients(db, admins_only=True)
         for kind, start, end in scheduled_periods(today):
             report = report_repository.create_report(db, kind, start, end)
             if report is not None:
@@ -216,7 +219,7 @@ def make_scheduled_reports(
         )
         if report.kind != ReportKind.WEEKLY:
             continue
-        for recipient in list_recipients(settings.recipients_file, admins_only=True):
+        for recipient in admins:
             try:
                 send_email(
                     settings,

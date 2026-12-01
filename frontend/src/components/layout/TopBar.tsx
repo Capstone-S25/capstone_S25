@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { logout } from '../../data/auth';
+import { useSessionUser } from './session';
 import { Search, Bell, BellRing, ChevronDown, LogOut, MonitorSmartphone, UserRound, X } from 'lucide-react';
 import { UserRole } from '../../types';
 import { Toggle } from '../ui/Toggle';
@@ -28,6 +30,7 @@ function timeAgo(iso: string): string {
 
 // Figma: v2/Top bar — global search, notifications and account.
 
+// Shown only outside the signed-in pages (RequireAuth supplies the real user).
 const USER_BY_ROLE: Record<UserRole, { initials: string; name: string; email: string; role: string }> = {
   staff: { initials: 'JT', name: 'Jane Tan', email: 'jane.tan@towera.sg', role: 'Staff' },
   admin: { initials: 'SL', name: 'Sam Lee', email: 'sam.lee@towera.sg', role: 'Admin' },
@@ -72,7 +75,15 @@ export function TopBar({ role }: { role: UserRole }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
-  const user = USER_BY_ROLE[role];
+  const session = useSessionUser();
+  const user = session
+    ? {
+        initials: session.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase(),
+        name: session.name,
+        email: session.email,
+        role: session.role === 'admin' ? 'Admin' : 'Staff',
+      }
+    : USER_BY_ROLE[role];
   const onSearchPage = location.pathname === '/staff/search';
 
   const [query, setQuery] = useState(onSearchPage ? params.get('q') ?? '' : '');
@@ -289,7 +300,7 @@ export function TopBar({ role }: { role: UserRole }) {
             </div>
             <div className="p-[6px]">
               <MenuItem icon={<UserRound size={15} />} onClick={() => setMenuOpen(false)}>Profile</MenuItem>
-              <MenuItem icon={<LogOut size={15} />} danger onClick={() => { setMenuOpen(false); navigate('/login'); }}>Sign out</MenuItem>
+                            <MenuItem icon={<LogOut size={15} />} danger onClick={() => { setMenuOpen(false); logout().finally(() => navigate('/login')); }}>Sign out</MenuItem>
             </div>
           </div>
         )}

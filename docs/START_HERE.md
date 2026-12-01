@@ -2,7 +2,9 @@
 
 This is the CPU deployment of `feat/vision-app-integration`. It contains the
 application, every model file, the built dashboard, Python packages for an
-offline install, and Gemma 4 E4B with a CPU server. `DEPLOYMENT_MANIFEST.json`
+offline install, and a review model (Qwen 3.5-4B unless this copy's
+`gemma/gemma.json` says otherwise) with a CPU server. Settings and folders
+still say "Gemma" for either model. `DEPLOYMENT_MANIFEST.json`
 lists what this copy includes and the commit it was built from. Nothing else
 needs to be copied or downloaded.
 
@@ -13,9 +15,9 @@ needs to be copied or downloaded.
 | x86_64 Linux, Python 3.12 with `venv` | everything | Validated on Ubuntu 24.04. |
 | About 12 GB free disk beyond this folder | everything | The Python environment takes about 3 GB; recordings need the rest. |
 | FFmpeg on `PATH` | cameras and video files | `sudo apt install ffmpeg` |
-| PostgreSQL | cameras and the dashboard | Any one of: Docker Compose (setup starts a database); or `sudo apt install postgresql` followed by `sudo -u postgres psql -c "CREATE USER capstone PASSWORD 'password'" -c "CREATE DATABASE capstone OWNER capstone"`; or an existing server, with `DATABASE_URL=postgresql+psycopg://user:password@host:5432/dbname` in `.env` before setup. |
+| PostgreSQL | cameras and the dashboard | Any one of: Docker Compose (setup starts a database); or `sudo apt install postgresql postgresql-16-pgvector` followed by `sudo -u postgres psql -c "CREATE USER capstone PASSWORD 'password'" -c "CREATE DATABASE capstone OWNER capstone"` and `sudo -u postgres psql -d capstone -c "CREATE EXTENSION IF NOT EXISTS vector"`; or an existing server, with `DATABASE_URL=postgresql+psycopg://user:password@host:5432/dbname` in `.env` before setup. |
 | glibc 2.38 or newer, `libgomp1`, `libssl3` | bundled Gemma only | Ubuntu 24.04 has them. On an older system setup says so and continues without Gemma. |
-| RAM | everything | Screening about 2.5 GB, Gemma about 9 GB; 32 GB is ample. |
+| RAM | everything | Screening about 2.5 GB, the review model about 11 GB (Qwen 3.5-4B or Gemma E4B); 32 GB is ample. |
 
 No GPU, Node.js or internet connection is required.
 
@@ -41,12 +43,25 @@ python3.12 deploy.py check --camera --dashboard --smoke
 Setup creates `.venv` from the bundled wheels, creates `.env`, verifies the
 models, runs a real CPU inference, prepares the database and, if this system
 can run it, configures the bundled Gemma. It can be rerun after a failed step
-and never overwrites existing settings. Leave out `--with-camera` if you only
-want the upload page; add `--no-gemma` to skip Gemma.
+and never overwrites existing settings. Leave out `--with-camera` if this
+machine only serves the dashboard (no FFmpeg needed); add `--no-gemma` to skip
+Gemma. If the `models/` folder is missing, setup and start print a warning and
+carry on: the dashboard runs, cameras only record, and no incidents are opened.
 
-## 3. Start
+## 3. Create the first sign-in
 
-The whole system for one camera (Gemma, API, dashboard and camera backend):
+Nobody can open the dashboard until an admin account exists. Once is enough;
+the admin then adds staff from the dashboard. It asks for a password (at least
+8 characters with upper and lower case, a number and a symbol):
+
+```bash
+python3.12 deploy.py create-admin --name "Your Name" --email you@example.com --staff-id S001
+```
+
+## 4. Start
+
+The whole system for one camera (Gemma, the API with login and the dashboard,
+and the camera backend), all supervised by this one command:
 
 ```bash
 python3.12 deploy.py start --dashboard --camera --rtsp-url rtsp://camera-address/stream --source-id camera_01
@@ -57,18 +72,26 @@ A recorded file instead of a camera (played at its real speed):
 ```bash
 python3.12 deploy.py start --dashboard --camera --video /path/to/video.mp4 --source-id camera_01
 ```
+To show staff invite emails (for example in a demo), start the email inbox
+first; the email settings in `.env.example` already point at it:
 
-Open <http://localhost:8000/staff/home>. Incidents appear in the review queue
+```bash
+docker compose -f data-pipeline/infra/compose.yaml up -d mailpit
+```
+
+Invites then arrive at <http://localhost:8025> instead of the start output.
+Open <http://localhost:8000/login> and sign in. Incidents appear in the review queue
 with their evidence clip. Add `--host 0.0.0.0` to reach the dashboard from
-another machine; there is no login yet, so do that only on a trusted network.
+another machine. Sign-in is required, but the server speaks plain HTTP, so
+passwords and the session cookie cross the network unencrypted: use a trusted
+network, or put an HTTPS proxy in front and set `COOKIE_SECURE=true` in `.env`.
 Press Ctrl+C once to stop: the camera backend finishes its queued Gemma
 reviews, then everything exits.
 
 Other modes:
 
 ```bash
-python3.12 deploy.py start                      # upload page on http://localhost:8501
-python3.12 deploy.py start --dashboard          # dashboard and API only
+python3.12 deploy.py start                      # dashboard, API and login only
 python3.12 deploy.py start --camera --video F   # camera backend only (writes incidents)
 ```
 
@@ -107,6 +130,8 @@ CPU, depending on the processor. How much weight its verdict deserves, from
 | `GEMMA_BASE_URL` | bundled server | Point it at another OpenAI-compatible server and remove `GEMMA_LOCAL=1` to use a GPU machine instead. |
 | `VISION_CLASSIFIER` | newest installed | `ensemble-20261113`, `ensemble-20261111` or `mobileclip2-s2` select earlier classifiers. |
 | `VISION_OPERATING_POINT` | `balanced` | `low_false_alarm` flags fewer ordinary windows and misses more unattended items. |
+| `COOKIE_SECURE` | `false` (written by setup) | `true` only behind HTTPS; on plain HTTP away from localhost the browser would drop the login cookie. |
+| `SMTP_HOST`, `SMTP_*`, `APP_URL` | unset | Where staff invite emails go and the sign-in link in them. Unset, the email (with its temporary password) is printed in the start output instead. |
 
 ## If one camera keeps raising the same false alarm
 
@@ -130,8 +155,8 @@ not everywhere.
 
 ## Limits
 
-- Review buttons, login, cameras, rules and reports in the dashboard are not
-  connected yet; they show demonstration data.
+- Cameras, rules, hotspots and reports in the dashboard are not connected yet;
+  they show demonstration data. Review buttons and login are connected.
 - Scores and "confidence" rank windows; they are not measured precision.
 - Model licences differ: see `docs/model_sources.md`. The MobileCLIP2 encoders
   are under Apple's research licence (non-commercial research use).

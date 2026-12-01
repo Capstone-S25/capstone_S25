@@ -22,14 +22,14 @@ def test_changes_only_the_fields_sent(client, seeded):
     assert body["settled_by"] == settlement.settled_by
 
 
-def test_records_who_edited_and_when(client, seeded):
+def test_records_who_edited_and_when(client, seeded, account):
     settlement = a_settlement(seeded)
     new_outcome = "dismissed" if settlement.outcome == "resolved" else "resolved"
 
     body = client.patch(url(settlement.id), json={"outcome": new_outcome}).json()
 
     assert body["outcome"] == new_outcome
-    assert body["updated_by"] == 1
+    assert body["updated_by"] == account.user_id
     assert body["updated_at"] is not None
     assert (
         client.get(f"/api/v1/incidents/{settlement.incident_id}").json()["settlement"]

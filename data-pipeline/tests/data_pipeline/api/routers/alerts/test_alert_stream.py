@@ -1,6 +1,5 @@
 import json
 
-from data_pipeline.api.auth import CurrentUser, Role, get_current_user
 from data_pipeline.database.models import AlertKind
 from data_pipeline.database.repositories.alerts import raise_alert
 
@@ -59,11 +58,11 @@ def test_resumes_after_last_event_id(client, seeded):
     assert [event_id for event_id, _ in events] == first_ids[-2:]
 
 
-def test_members_are_not_sent_admin_alerts(client, seeded, postgres_session):
+def test_staff_are_not_sent_admin_alerts(
+    client, seeded, postgres_session, sign_in_as_staff
+):
     alert = new_alert(postgres_session, seeded, AlertKind.ESCALATION)
-    client.app.dependency_overrides[get_current_user] = lambda: CurrentUser(
-        id=2, name="Member", role=Role.MEMBER
-    )
+    sign_in_as_staff()
 
     _, events = read_events(client, params={"after": alert.id - 1})
 

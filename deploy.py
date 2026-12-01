@@ -24,15 +24,32 @@ KNOWN_BUNDLE_SHA256 = "efabaddee92e5036918932ba0e4eb3840292124f50a8fe2b8bcb95f27
 LOCAL_DATABASE = "postgresql+psycopg://capstone:password@127.0.0.1:5432/capstone"
 INSTALL_REVISION = "cpu-setup-v1"
 # A transfer bundle may carry Python wheels (offline install), a CPU build of
-# the llama.cpp server with Gemma weights, and the built dashboard.
+# the llama.cpp server with the review model's weights (Qwen 3.5-4B or Gemma 4
+# E4B; the gemma/ folder and GEMMA_* settings keep their names), and the built
+# dashboard.
 WHEELS = ROOT / "wheels"
 GEMMA = ROOT / "gemma"
 DASHBOARD = ROOT / "frontend/dist"
 LOCAL_GEMMA_URL = "http://127.0.0.1:8090/v1"
+# The models are optional: without them the dashboard runs and cameras record,
+# but nothing is screened, so no incidents are opened.
+MODELS_MISSING = (
+    "No models are installed in {}. The dashboard runs, but cameras only record "
+    "and no incidents are detected. Install them with: "
+    "python3.12 deploy.py setup --bundle /path/to/transfer.tar.gz"
+)
+
+
+# Nobody can sign in to the dashboard until the first admin exists.
+NO_ACCOUNTS = (
+    "No dashboard accounts exist yet. Create the first admin with: "
+    'python3.12 deploy.py create-admin --name "Admin" --email you@example.com '
+    "--staff-id S001"
+)
 
 
 def local_gemma():
-    """(server, weights, projector) of the bundled CPU Gemma, or None."""
+    """(server, weights, projector) of the bundled CPU review model, or None."""
     server = GEMMA / "llama/llama-server"
     files = sorted((GEMMA / "models").glob("*.gguf")) if GEMMA.is_dir() else []
     weights = [f for f in files if "mmproj" not in f.name]
@@ -48,6 +65,10 @@ def gemma_environment():
         os.pathsep + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else ""
     )
     return env
+
+
+def warn(message):
+    print("Warning: " + message, file=sys.stderr, flush=True)
 
 
 def digest(path):
@@ -274,13 +295,19 @@ def packages():
 def settings():
     from dotenv import load_dotenv
 
-    from vision_runtime.config import configure_runtime, models_root, runtime_root
+    from vision_runtime.config import (
+        configure_runtime,
+        models_installed,
+        models_root,
+        runtime_root,
+    )
 
     configure_runtime()
     load_dotenv(ROOT / "data-pipeline/.env", override=False)
     database = os.environ.get("DATABASE_URL")
     return {
         "models": str(models_root()),
+        "models_installed": models_installed(),
         "runtime": str(runtime_root()),
         "database": "unset"
         if not database
@@ -302,7 +329,12 @@ def settings():
         else None,
         "values": {
             key: hashlib.sha256(os.environ[key].encode()).hexdigest()
-            for key in ["DATABASE_URL", "GEMMA_BASE_URL", "GEMMA_MODEL"]
+            for key in [
+                "DATABASE_URL",
+                "GEMMA_BASE_URL",
+                "GEMMA_MODEL",
+                "COOKIE_SECURE",
+            ]
             if os.environ.get(key)
         },
     }
@@ -349,6 +381,9 @@ def configure(python, args):
             args.gemma_model or "gemma4-26b-a4b",
             preserve=args.gemma_model is None,
         )
+    # The server speaks plain HTTP, and browsers drop a Secure login cookie
+    # there (except on localhost). Behind an HTTPS proxy, set it to true.
+    append_setting(python, "COOKIE_SECURE", "false", preserve=True)
     config = child(python, "_settings")
     Path(config["runtime"]).mkdir(parents=True, exist_ok=True)
     return config
@@ -359,6 +394,8 @@ def verify_ensemble(directory, *, required=False):
     from tools.ensemble_bundle import verify
 
     for name in [
+        "ensemble-20261119b",
+        "ensemble-20261119",
         "ensemble-20261116",
         "ensemble-20261114",
         "ensemble-20261113",
@@ -373,7 +410,7 @@ def verify_ensemble(directory, *, required=False):
 
 
 def configure_local_gemma(python, args):
-    """Point the application at the bundled CPU Gemma server, if it can run here."""
+    """Point the application at the bundled CPU review server, if it can run here."""
     bundle = local_gemma()
     if bundle is None or args.gemma_url or args.no_gemma:
         return
@@ -389,9 +426,9 @@ def configure_local_gemma(python, args):
         )
     except (OSError, subprocess.SubprocessError):
         print(
-            "The bundled Gemma server cannot run on this system (it needs x86_64 "
+            "The bundled review server cannot run on this system (it needs x86_64 "
             "Linux with glibc 2.38 or newer, e.g. Ubuntu 24.04). Continuing without "
-            "Gemma; screening is unaffected.",
+            "the review model; screening is unaffected.",
             flush=True,
         )
         return
@@ -408,14 +445,18 @@ def configure_local_gemma(python, args):
         ("GEMMA_MAX_WAIT_S", "900"),
     ]:
         append_setting(python, key, value, preserve=True)
-    print("Bundled Gemma configured: " + alias + " on this machine's CPU", flush=True)
+    print(
+        "Bundled review model configured: " + alias + " on this machine's CPU",
+        flush=True,
+    )
 
 
 def prepare_models(config, archive):
+    """Verify or import the models; False when none are installed (allowed)."""
     from tools.import_models import import_models, verify_models
 
     directory = Path(config["models"])
-    if directory.exists():
+    if config["models_installed"]:
         verify_models(directory)
         name = verify_ensemble(directory)
         print(
@@ -423,17 +464,17 @@ def prepare_models(config, archive):
             + (f" (classifier: {name})" if name else ""),
             flush=True,
         )
-    else:
-        if archive is None:
-            raise FileNotFoundError(
-                "Models are not installed; rerun setup with --bundle /path/to/transfer.tar.gz"
-            )
+    elif archive is not None:
         import_models(archive, directory)
         verify_models(directory)
         print("Imported and verified 15 model files", flush=True)
+    else:
+        warn(MODELS_MISSING.format(directory))
+        return False
+    return True
 
 
-def camera_setup(python):
+def database_setup(python):
     config = child(python, "_settings")
     if config["database"] == "unset":
         append_setting(python, "DATABASE_URL", LOCAL_DATABASE)
@@ -448,11 +489,12 @@ def camera_setup(python):
             raise FileNotFoundError(
                 "No database found. Either install Docker Compose, or install "
                 "PostgreSQL and create the default account:\n"
-                "  sudo apt install postgresql\n"
+                "  sudo apt install postgresql postgresql-16-pgvector\n"
                 "  sudo -u postgres psql -c \"CREATE USER capstone PASSWORD 'password'\" "
                 '-c "CREATE DATABASE capstone OWNER capstone"\n'
+                '  sudo -u postgres psql -d capstone -c "CREATE EXTENSION IF NOT EXISTS vector"\n'
                 "or put DATABASE_URL=postgresql+psycopg://user:password@host:5432/name "
-                "in .env. Then rerun setup --with-camera."
+                "in .env. Then rerun setup."
             )
         run(["docker", "compose", "version"], "Checking Docker Compose")
         run(
@@ -475,19 +517,21 @@ def camera_setup(python):
         "Applying database migrations",
         cwd=ROOT / "data-pipeline",
     )
-    child(python, "_database")
-    print("Camera database schema is ready", flush=True)
+    database = child(python, "_database")
+    print("Database schema is ready", flush=True)
+    if not database["users"]:
+        warn(NO_ACCOUNTS)
 
 
 def database_check():
     from alembic.config import Config
     from alembic.migration import MigrationContext
     from alembic.script import ScriptDirectory
-    from sqlalchemy import create_engine
+    from sqlalchemy import create_engine, text
 
     settings()
     if not os.environ.get("DATABASE_URL"):
-        raise RuntimeError("Camera mode needs DATABASE_URL; run setup --with-camera")
+        raise RuntimeError("The dashboard needs DATABASE_URL; run setup")
     engine = create_engine(
         os.environ["DATABASE_URL"], connect_args={"connect_timeout": 5}
     )
@@ -500,12 +544,12 @@ def database_check():
             ).get_heads()
         )
         if actual != expected:
-            raise RuntimeError(
-                "Database migrations are not current; run setup --with-camera"
-            )
+            raise RuntimeError("Database migrations are not current; run setup")
+        with engine.connect() as connection:
+            users = connection.execute(text("SELECT count(*) FROM users")).scalar()
     finally:
         engine.dispose()
-    return {"database_ready": True}
+    return {"database_ready": True, "users": users}
 
 
 def database_ping():
@@ -631,13 +675,18 @@ def check(python, *, camera=False, dashboard=False, full_hashes=True):
     config = child(python, "_settings")
     from tools.import_models import verify_models
 
-    verify_models(Path(config["models"]), hashes=full_hashes)
-    if full_hashes:
-        config["classifier"] = verify_ensemble(Path(config["models"]))
+    if config["models_installed"]:
+        verify_models(Path(config["models"]), hashes=full_hashes)
+        if full_hashes:
+            config["classifier"] = verify_ensemble(Path(config["models"]))
+    else:
+        warn(MODELS_MISSING.format(config["models"]))
     if camera and not shutil.which("ffmpeg"):
         raise FileNotFoundError("Camera recording needs ffmpeg on PATH")
     if camera or dashboard:
-        child(python, "_database")
+        database = child(python, "_database")
+        if dashboard and not database["users"]:
+            warn(NO_ACCOUNTS)
     if dashboard and not (DASHBOARD / "index.html").is_file():
         raise FileNotFoundError(
             "The dashboard is not built; run `npm install && npm run build` in frontend/"
@@ -658,12 +707,12 @@ def services(python, args, config):
     """
     planned = []
     local = config.get("gemma_local")
-    uses_models = args.camera or not args.dashboard
-    if local and uses_models:
+    # Gemma reviews what the camera backend's classifier flags.
+    if local and args.camera and config["models_installed"]:
         server, weights, projector = local_gemma()
         planned.append(
             (
-                "Gemma (CPU)",
+                "Review model (CPU)",
                 "helper",
                 [
                     server,
@@ -721,12 +770,14 @@ def services(python, args, config):
                 f"http://{args.host}:{args.api_port}/openapi.json",
             )
         )
-    if uses_models:
+    if args.camera:
         planned.append(
             (
-                "Camera backend" if args.camera else "Upload interface",
-                "job" if args.camera and args.video else "server",
-                startup_command(python, args),
+                "Camera backend",
+                "job" if args.video else "server",
+                camera_command(
+                    python, args, record_only=not config["models_installed"]
+                ),
                 ROOT,
                 environment(),
                 None,
@@ -828,40 +879,23 @@ def supervise(planned):
         stop()
 
 
-def startup_command(python, args):
-    if args.camera:
-        if not args.rtsp_url and not args.video:
-            raise ValueError("Camera mode requires --rtsp-url or --video")
-        command = [
-            python,
-            ROOT / "data-pipeline/main.py",
-            "--device",
-            "cpu",
-            "--source-id",
-            args.source_id,
-        ]
-        return command + (
-            ["--source", "rtsp", "--rtsp-url", args.rtsp_url]
-            if args.rtsp_url
-            else ["--video", str(args.video.resolve(strict=True))]
-        )
-    if args.rtsp_url or args.video:
-        raise ValueError(
-            "Use --camera for a recording backend source; uploads use the UI"
-        )
-    return [
+def camera_command(python, args, *, record_only=False):
+    if not args.rtsp_url and not args.video:
+        raise ValueError("Camera mode requires --rtsp-url or --video")
+    command = [
         python,
-        "-m",
-        "streamlit",
-        "run",
-        ROOT / "app.py",
-        "--server.headless",
-        "true",
-        "--server.address",
-        args.host,
-        "--server.port",
-        str(args.port),
+        ROOT / "data-pipeline/main.py",
+        "--device",
+        "cpu",
+        "--source-id",
+        args.source_id,
     ]
+    command += (
+        ["--source", "rtsp", "--rtsp-url", args.rtsp_url]
+        if args.rtsp_url
+        else ["--video", str(args.video.resolve(strict=True))]
+    )
+    return command + (["--record-only"] if record_only else [])
 
 
 def main():
@@ -890,7 +924,7 @@ def main():
         return
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ["setup", "check", "start", "calibrate"]:
+    for name in ["setup", "check", "start", "calibrate", "create-admin"]:
         p = sub.add_parser(name)
         p.add_argument(
             "--venv",
@@ -914,7 +948,11 @@ def main():
             )
         elif name == "check":
             p.add_argument("--camera", action="store_true")
-            p.add_argument("--dashboard", action="store_true")
+            p.add_argument(
+                "--dashboard",
+                action="store_true",
+                help="Always checked; kept for old commands",
+            )
             p.add_argument("--smoke", action="store_true")
             p.add_argument(
                 "--gemma",
@@ -928,12 +966,19 @@ def main():
             p.add_argument("--share", type=float, default=0.02)
             p.add_argument("--journal", type=Path, nargs="*")
             p.add_argument("--clear", action="store_true")
+        elif name == "create-admin":
+            # The first dashboard account; it then adds staff from the dashboard.
+            p.add_argument("--name", required=True)
+            p.add_argument("--email", required=True)
+            p.add_argument("--staff-id", required=True)
+            p.add_argument("--dob", help="YYYY-MM-DD (optional)")
         else:
             p.add_argument("--camera", action="store_true")
             p.add_argument(
                 "--dashboard",
                 action="store_true",
-                help="Serve the incidents API and the dashboard; combine with --camera",
+                help="Serve the incidents API and the dashboard (the default without "
+                "--camera); combine with --camera for both",
             )
             p.add_argument("--api-port", type=int, default=8000)
             source = p.add_mutually_exclusive_group()
@@ -941,7 +986,6 @@ def main():
             source.add_argument("--video", type=Path)
             p.add_argument("--source-id", default="camera_01")
             p.add_argument("--host", default="127.0.0.1")
-            p.add_argument("--port", type=int, default=8501)
     args = parser.parse_args()
     args.venv = args.venv.expanduser().resolve()
     python = environment_python(args.venv)
@@ -958,21 +1002,21 @@ def main():
             raise ValueError("--sha256 requires --bundle")
         if args.with_camera and not shutil.which("ffmpeg"):
             raise FileNotFoundError(
-                "Install ffmpeg before camera setup; uploads do not require its executable"
+                "Install ffmpeg before camera setup; the dashboard alone does not need it"
             )
         with setup_lock():
             archive = verify_archive(args.bundle, args.sha256) if args.bundle else None
             python = install_dependencies(args.venv)
             config = configure(python, args)
-            prepare_models(config, archive)
-            configure_local_gemma(python, args)
-            run(
-                [python, ROOT / "deploy.py", "_smoke"],
-                "Testing real CPU inference and tracking",
-                timeout=180,
-            )
-            if args.with_camera:
-                camera_setup(python)
+            if prepare_models(config, archive):
+                configure_local_gemma(python, args)
+                run(
+                    [python, ROOT / "deploy.py", "_smoke"],
+                    "Testing real CPU inference and tracking",
+                    timeout=180,
+                )
+            # The dashboard keeps its incidents and reviews in the database.
+            database_setup(python)
             print(
                 "Setup complete. Start with: python deploy.py start"
                 + (" --venv " + str(args.venv) if args.venv != ROOT / ".venv" else "")
@@ -992,9 +1036,23 @@ def main():
             command.append("--clear")
         os.chdir(ROOT)
         os.execv(str(command[0]), [str(c) for c in command])
+    elif args.action == "create-admin":
+        if not python.is_file():
+            raise FileNotFoundError("Environment is missing; run deploy.py setup")
+        # Setup creates the account tables with the others.
+        child(python, "_database")
+        command = [python, "-m", "scripts.create_admin", "--name", args.name]
+        command += ["--email", args.email, "--staff-id", args.staff_id]
+        if args.dob:
+            command += ["--dob", args.dob]
+        # It reads DATABASE_URL from the same .env, and asks for the password.
+        os.chdir(ROOT / "cayla-backend")
+        os.execv(str(command[0]), [str(c) for c in command])
     elif args.action == "check":
-        config = check(python, camera=args.camera, dashboard=args.dashboard)
-        if args.smoke:
+        config = check(python, camera=args.camera, dashboard=True)
+        if args.smoke and not config["models_installed"]:
+            warn("Skipping the CPU inference test: no models are installed")
+        elif args.smoke:
             run(
                 [python, ROOT / "deploy.py", "_smoke"],
                 "Testing CPU inference",
@@ -1003,8 +1061,13 @@ def main():
         if args.gemma:
             child(python, "_gemma")
         print(
-            "Ready: CPU application and verified model files; classifier "
-            + (config.get("classifier") or "mobileclip2-s2 (no ensemble installed)")
+            "Ready: CPU application and dashboard; "
+            + (
+                "classifier "
+                + (config.get("classifier") or "mobileclip2-s2 (no ensemble installed)")
+                if config["models_installed"]
+                else "no models installed (cameras record only)"
+            )
             + "; Gemma "
             + (
                 "bundled, on this machine's CPU"
@@ -1015,22 +1078,25 @@ def main():
             )
         )
     else:
-        if not 1 <= args.port <= 65535:
-            raise ValueError("--port must be between 1 and 65535")
         if not 1 <= args.api_port <= 65535:
             raise ValueError("--api-port must be between 1 and 65535")
+        if not args.camera and (args.rtsp_url or args.video):
+            raise ValueError("--rtsp-url and --video need --camera")
+        # The dashboard is the application; --camera alone runs just a camera
+        # backend (one per camera), next to a dashboard started separately.
+        args.dashboard = args.dashboard or not args.camera
         config = check(
             python, camera=args.camera, dashboard=args.dashboard, full_hashes=False
         )
         planned = services(python, args, config)
         if args.dashboard:
-            print(
-                f"Dashboard: http://{args.host}:{args.api_port}/staff/home", flush=True
-            )
+            print(f"Dashboard: http://{args.host}:{args.api_port}/login", flush=True)
         if args.camera:
-            print("Starting camera backend", flush=True)
-        elif not args.dashboard:
-            print(f"Upload UI: http://{args.host}:{args.port}", flush=True)
+            print(
+                "Starting camera backend"
+                + ("" if config["models_installed"] else " (recording only)"),
+                flush=True,
+            )
         if len(planned) == 1:
             # One process and nothing to coordinate: become it, in its folder.
             _, _, command, cwd, env, _ = planned[0]

@@ -3,7 +3,6 @@ import dataclasses
 import pytest
 from sqlalchemy import select
 
-from data_pipeline.api.auth import CurrentUser, Role, get_current_user
 from data_pipeline.database.models import PushSubscription
 
 URL = "/api/v1/notifications/subscribe"
@@ -22,29 +21,29 @@ def saved(postgres_session):
     return list(postgres_session.scalars(select(PushSubscription)))
 
 
-def test_subscribe_saves_the_browser(client, seeded, postgres_session):
+def test_subscribe_saves_the_browser(client, seeded, postgres_session, account):
     response = client.post(URL, json=body())
 
     assert response.status_code == 200
     assert response.json()["endpoint"] == ENDPOINT
     [subscription] = saved(postgres_session)
     assert subscription.p256dh == "BPublicKey"
-    assert subscription.user_id == 1
-    assert subscription.is_admin
+    assert subscription.user_id == account.user_id
+    assert not subscription.is_admin
 
 
-def test_subscribing_again_updates_it(client, seeded, postgres_session):
+def test_subscribing_again_updates_it(client, seeded, postgres_session, make_account):
     client.post(URL, json=body())
-    client.app.dependency_overrides[get_current_user] = lambda: CurrentUser(
-        id=2, name="Member", role=Role.MEMBER
-    )
+    admin = make_account(role="admin")
+    client.cookies.clear()
+    client.cookies.update(admin.cookies)
 
     client.post(URL, json=body(auth="new-secret"))
 
     [subscription] = saved(postgres_session)
     assert subscription.auth == "new-secret"
-    assert subscription.user_id == 2
-    assert not subscription.is_admin
+    assert subscription.user_id == admin.user_id
+    assert subscription.is_admin
 
 
 def test_unsubscribe_removes_it_and_can_repeat(client, seeded, postgres_session):

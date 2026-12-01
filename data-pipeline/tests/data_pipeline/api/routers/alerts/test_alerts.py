@@ -1,13 +1,8 @@
 import pytest
 
-from data_pipeline.api.auth import CurrentUser, Role, get_current_user
 from data_pipeline.database.models import AlertKind, ReviewOutcome, Severity
 
 URL = "/api/v1/alerts"
-
-
-def member():
-    return CurrentUser(id=2, name="Member", role=Role.MEMBER)
 
 
 def expected_kinds(seeded, *, admin=True):
@@ -37,8 +32,8 @@ def test_admins_see_critical_and_escalation_alerts(client, seeded):
     assert body["unacknowledged"] == 14
 
 
-def test_members_see_only_critical_alerts(client, seeded):
-    client.app.dependency_overrides[get_current_user] = member
+def test_staff_see_only_critical_alerts(client, seeded, sign_in_as_staff):
+    sign_in_as_staff()
 
     body = get(client)
 
@@ -70,7 +65,7 @@ def test_newest_first_with_unacknowledged_on_top(client, seeded):
     assert unacknowledged[-1]["id"] == oldest["id"]
 
 
-def test_acknowledge_marks_it_seen_for_you_only(client, seeded):
+def test_acknowledge_marks_it_seen_for_you_only(client, seeded, sign_in_as_staff):
     alert = get(client)["items"][0]
 
     response = client.post(f"{URL}/{alert['id']}/acknowledge")
@@ -79,7 +74,7 @@ def test_acknowledge_marks_it_seen_for_you_only(client, seeded):
     assert response.json()["acknowledged_at"] is not None
     assert get(client)["unacknowledged"] == 13
     if alert["kind"] == "critical_incident":
-        client.app.dependency_overrides[get_current_user] = member
+        sign_in_as_staff()
         assert get(client)["unacknowledged"] == 9
 
 
@@ -102,9 +97,9 @@ def test_unacknowledged_filter(client, seeded):
     assert alert_id not in [i["id"] for i in body["items"]]
 
 
-def test_members_cannot_acknowledge_admin_alerts(client, seeded):
+def test_staff_cannot_acknowledge_admin_alerts(client, seeded, sign_in_as_staff):
     escalation = next(i for i in get(client)["items"] if i["kind"] == "escalation")
-    client.app.dependency_overrides[get_current_user] = member
+    sign_in_as_staff()
 
     response = client.post(f"{URL}/{escalation['id']}/acknowledge")
 

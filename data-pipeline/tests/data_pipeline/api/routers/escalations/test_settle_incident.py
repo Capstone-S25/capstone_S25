@@ -17,7 +17,7 @@ def open_escalation(seeded):
     )
 
 
-def test_settles_an_escalated_incident(client, seeded):
+def test_settles_an_escalated_incident(client, seeded, account):
     incident = open_escalation(seeded)
 
     response = client.post(
@@ -29,7 +29,7 @@ def test_settles_an_escalated_incident(client, seeded):
     assert body["incident_id"] == incident.id
     assert body["outcome"] == "resolved"
     assert body["notes"] == "Cleaned up."
-    assert body["settled_by"] == 1
+    assert body["settled_by"] == account.user_id
     assert body["updated_at"] is None
 
 

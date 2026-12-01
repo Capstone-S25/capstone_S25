@@ -1,9 +1,12 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { RequireAuth } from './components/layout/RequireAuth';
 
 // Auth
 import LoginPage from './pages/auth/LoginPage';
 import FirstTimeLoginPage from './pages/auth/FirstTimeLoginPage';
 import SetPasswordPage from './pages/auth/SetPasswordPage';
+import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
+import ResetPasswordPage from './pages/auth/ResetPasswordPage';
 
 // Staff
 import StaffHomePage from './pages/staff/StaffHomePage';
@@ -27,22 +30,27 @@ export default function App() {
         <Route path="/login"        element={<LoginPage />} />
         <Route path="/first-login"  element={<FirstTimeLoginPage />} />
         <Route path="/set-password" element={<SetPasswordPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password"  element={<ResetPasswordPage />} />
 
-        {/* Staff */}
-        <Route path="/staff/home"           element={<StaffHomePage />} />
-        <Route path="/staff/review-history" element={<ReviewHistoryPage />} />
-        <Route path="/staff/search"         element={<SearchPage />} />
-        <Route path="/staff/hotspots"       element={<HotspotsPage />} />
-        <Route path="/staff/cameras"        element={<StaffCamerasPage />} />
+        {/* Staff: anyone signed in */}
+        <Route element={<RequireAuth />}>
+          <Route path="/staff/home"           element={<StaffHomePage />} />
+          <Route path="/staff/review-history" element={<ReviewHistoryPage />} />
+          <Route path="/staff/search"         element={<SearchPage />} />
+          <Route path="/staff/hotspots"       element={<HotspotsPage />} />
+          <Route path="/staff/cameras"        element={<StaffCamerasPage />} />
+          {/* Links from alerts, emails and reports */}
+          <Route path="/incidents/:id"        element={<IncidentPage />} />
+        </Route>
 
-        {/* Admin */}
-        <Route path="/admin/home"     element={<AdminHomePage />} />
-        <Route path="/admin/workload" element={<WorkloadSummaryPage />} />
-        <Route path="/admin/rules"    element={<MonitoringRulesPage />} />
-        <Route path="/admin/cameras"  element={<AdminCamerasPage />} />
-
-        {/* Links from alerts, emails and reports */}
-        <Route path="/incidents/:id" element={<IncidentPage />} />
+        {/* Admin: admins only */}
+        <Route element={<RequireAuth role="admin" />}>
+          <Route path="/admin/home"     element={<AdminHomePage />} />
+          <Route path="/admin/workload" element={<WorkloadSummaryPage />} />
+          <Route path="/admin/rules"    element={<MonitoringRulesPage />} />
+          <Route path="/admin/cameras"  element={<AdminCamerasPage />} />
+        </Route>
 
         {/* Default */}
         <Route path="*" element={<Navigate to="/login" replace />} />

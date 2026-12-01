@@ -7,10 +7,12 @@ from sqlalchemy.orm import Session
 from data_pipeline.api.auth import CurrentUser, get_current_user
 from data_pipeline.api.database import get_db
 from data_pipeline.api.dates import day_range
+from data_pipeline.api.incident_cards import incident_cards
 from data_pipeline.api.schemas.escalations import Settlement
 from data_pipeline.api.schemas.incidents import (
     CameraRef,
     Detection,
+    EditHistoryEntry,
     IncidentDetail,
     IncidentListItem,
     IncidentPage,
@@ -33,7 +35,7 @@ router = APIRouter(
 DbSession = Annotated[Session, Depends(get_db)]
 
 
-@router.get("", response_model=IncidentPage)
+@router.get("", response_model=IncidentPage, response_model_exclude_unset=True)
 def list_incidents(
     db: DbSession,
     location_id: int | None = None,
@@ -45,6 +47,7 @@ def list_incidents(
     date_to: Annotated[date | None, Query(description="Last day, inclusive")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    include_card: bool = False,
 ) -> IncidentPage:
     """List incidents, newest first (API List #15)."""
     occurred_from, occurred_before = day_range(date_from, date_to)
@@ -60,6 +63,11 @@ def list_incidents(
         limit=page_size,
         offset=(page - 1) * page_size,
     )
+    cards = (
+        incident_cards(db, [incident for incident, _ in rows], include_notes=True)
+        if include_card
+        else {}
+    )
     items = [
         IncidentListItem(
             id=incident.id,
@@ -70,6 +78,7 @@ def list_incidents(
             first_anomaly_at=incident.first_anomaly_at,
             last_anomaly_at=incident.last_anomaly_at,
             review_outcome=review_outcome,
+            **({"card": cards[incident.id]} if include_card else {}),
         )
         for incident, review_outcome in rows
     ]
@@ -104,6 +113,19 @@ def get_incident(db: DbSession, incident_id: int) -> IncidentDetail:
         ],
         vlm_rerun_requested_at=incident.vlm_rerun_requested_at,
         review=Review.model_validate(incident.review) if incident.review else None,
+        edit_history=[
+            EditHistoryEntry(
+                occurred_at=entry.occurred_at,
+                actor_id=entry.actor_user_id,
+                actor_name=name,
+                action=entry.action,
+                entity_type=entry.entity_type,
+                entity_id=entry.entity_id,
+                old=entry.old_values,
+                new=entry.new_values,
+            )
+            for entry, name in repository.edit_history(db, incident)
+        ],
         settlement=(
             Settlement.model_validate(incident.settlement)
             if incident.settlement

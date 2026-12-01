@@ -1,11 +1,25 @@
-"""Settings read from environment variables (see .env.example)."""
+"""Settings read from environment variables (see .env.example).
+
+In the one-command deployment (deploy.py) these routes run inside the
+incidents API, so the repository's .env and data-pipeline/.env are read as
+well. Variables already set in the environment win.
+"""
 
 import os
+from pathlib import Path
+from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
+from dotenv import load_dotenv
+
+_REPOSITORY = Path(__file__).resolve().parents[2]
+load_dotenv(_REPOSITORY / ".env", override=False)
+load_dotenv(_REPOSITORY / "data-pipeline/.env", override=False)
+
+# Also accepts the incidents API's SQLAlchemy form, postgresql+psycopg://.
 DATABASE_URL = os.environ.get(
     "DATABASE_URL", "postgresql://cctv:cctv@localhost:5433/cctv"
-)
+).replace("postgresql+psycopg://", "postgresql://", 1)
 
 # Session lifetime. Lockout/timeout policy is deferred (Open Items), so keep it simple for now.
 SESSION_HOURS = int(os.environ.get("SESSION_HOURS", "12"))
@@ -20,6 +34,12 @@ TEMP_PASSWORD_HOURS = int(
 APP_URL = os.environ.get(
     "APP_URL", "http://localhost:8000/docs"
 )  # Where to redirect users after login -- change to dashboard once it exists
+# Self-service "Forgot password?": how long the emailed reset link works, and the
+# dashboard page it opens. Defaults to /reset-password on the same server as APP_URL.
+RESET_LINK_MINUTES = int(os.environ.get("RESET_LINK_MINUTES", "60"))
+PASSWORD_RESET_URL = os.environ.get("PASSWORD_RESET_URL") or urljoin(
+    APP_URL, "/reset-password"
+)
 APP_NAME = os.environ.get("APP_NAME", "InSight")
 SITE_NAME = os.environ.get(
     "SITE_NAME", "Tower A"

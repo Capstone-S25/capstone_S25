@@ -1,3 +1,9 @@
+from data_pipeline.database.models.accounts import (
+    AuditLogEntry,
+    PasswordReset,
+    User,
+    UserSession,
+)
 from data_pipeline.database.models.alerts import (
     AUDIENCE_FOR,
     Alert,
@@ -20,8 +26,10 @@ __all__ = [
     "AlertAcknowledgement",
     "AlertAudience",
     "AlertKind",
+    "AuditLogEntry",
     "Detection",
     "Incident",
+    "PasswordReset",
     "PushSubscription",
     "Report",
     "ReportKind",
@@ -31,6 +39,8 @@ __all__ = [
     "Settlement",
     "SettlementOutcome",
     "Severity",
+    "User",
+    "UserSession",
     "VLMAssessment",
     "VLMResult",
     "VideoSegment",

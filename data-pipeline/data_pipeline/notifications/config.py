@@ -6,7 +6,6 @@ written to the log, and without VAPID keys desktop popups are off.
 
 import os
 from dataclasses import dataclass
-from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -20,7 +19,6 @@ class NotificationSettings:
     vapid_public_key, vapid_private_key: Web push keys
         (scripts/generate_vapid_keys.py makes a pair).
     vapid_subject: Contact the push services can reach, "mailto:...".
-    recipients_file: JSON list of who gets emails; see directory.py.
     """
 
     dashboard_url: str = "http://localhost:5173"
@@ -33,7 +31,6 @@ class NotificationSettings:
     vapid_public_key: str = ""
     vapid_private_key: str = ""
     vapid_subject: str = "mailto:admin@insight.local"
-    recipients_file: Path | None = None
 
     @property
     def push_enabled(self) -> bool:
@@ -42,7 +39,6 @@ class NotificationSettings:
     @classmethod
     def from_env(cls) -> "NotificationSettings":
         env = os.environ.get
-        recipients = env("NOTIFY_RECIPIENTS_FILE")
         return cls(
             dashboard_url=env("DASHBOARD_URL", cls.dashboard_url).rstrip("/"),
             smtp_host=env("SMTP_HOST", ""),
@@ -54,7 +50,6 @@ class NotificationSettings:
             vapid_public_key=env("VAPID_PUBLIC_KEY", ""),
             vapid_private_key=env("VAPID_PRIVATE_KEY", ""),
             vapid_subject=env("VAPID_SUBJECT", cls.vapid_subject),
-            recipients_file=Path(recipients) if recipients else None,
         )
 
     def incident_url(self, incident_id: int) -> str:

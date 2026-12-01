@@ -1,7 +1,7 @@
 """add alerts, push subscriptions and reports
 
 Revision ID: 23f59418e7cb
-Revises: d41f7c2a9b10
+Revises: f4c1a7d92e36
 Create Date: 2026-12-01 15:37:45.926751
 
 """
@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "23f59418e7cb"
-down_revision: str | Sequence[str] | None = "d41f7c2a9b10"
+down_revision: str | Sequence[str] | None = "f4c1a7d92e36"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

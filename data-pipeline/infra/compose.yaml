@@ -16,11 +16,11 @@ services:
       timeout: 5s
       retries: 30
 
-  # Catches every email the API sends; read them at http://localhost:8025.
-  # Started only by `npm run mail:up`, not by `npm run db:up`.
+  # Fake email server for development and the demo: catches every email,
+  # sends none. Inbox at http://localhost:8025.
   mailpit:
     image: axllent/mailpit
-    container_name: capstone-mailpit-dev
+    container_name: capstone-mailpit
     ports:
       - '127.0.0.1:1025:1025'
       - '127.0.0.1:8025:8025'

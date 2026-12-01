@@ -1,8 +1,10 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from data_pipeline.api.incident_cards import IncidentCard
 from data_pipeline.api.schemas.escalations import Settlement
 from data_pipeline.api.schemas.reviews import Review
 from data_pipeline.database import models
@@ -95,6 +97,7 @@ class IncidentListItem(BaseModel):
     first_anomaly_at: datetime
     last_anomaly_at: datetime
     review_outcome: ReviewOutcome | None
+    card: IncidentCard | None = None
 
 
 class IncidentPage(BaseModel):
@@ -118,6 +121,23 @@ class VLMRerunRequest(BaseModel):
     requested_by: int
 
 
+class EditHistoryEntry(BaseModel):
+    """One change to an incident's review or settlement, from the audit trail.
+
+    action is "create" or "update"; old and new hold only the fields that
+    changed (new only, for create).
+    """
+
+    occurred_at: datetime
+    actor_id: int | None
+    actor_name: str | None
+    action: str
+    entity_type: str
+    entity_id: str
+    old: dict[str, Any] | None
+    new: dict[str, Any] | None
+
+
 class IncidentDetail(BaseModel):
     id: int
     camera: CameraRef
@@ -137,5 +157,5 @@ class IncidentDetail(BaseModel):
     vlm_rerun_requested_at: datetime | None
     review: Review | None
     settlement: Settlement | None = None
-    # TODO: Fill in from Person A's audit trail.
-    edit_history: list[dict] = Field(default_factory=list)
+    # Who changed the review or settlement, and from what to what.
+    edit_history: list[EditHistoryEntry] = Field(default_factory=list)

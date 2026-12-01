@@ -8,18 +8,17 @@ import argparse
 
 import psycopg
 import pwinput
+from app import audit
 from app.config import DATABASE_URL
 from app.password_policy import password_problem
 from app.security import hash_password
 from psycopg.rows import dict_row
 
-from app import audit
-
 p = argparse.ArgumentParser()
 p.add_argument("--name", required=True)
 p.add_argument("--email", required=True)
 p.add_argument("--staff-id", required=True)
-p.add_argument("--dob", required=True, help="YYYY-MM-DD")
+p.add_argument("--dob", help="YYYY-MM-DD (optional)")
 a = p.parse_args()
 
 pw = pwinput.pwinput(

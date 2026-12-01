@@ -4,7 +4,7 @@ from datetime import date, timedelta
 import pytest
 from pypdf import PdfReader
 
-from data_pipeline.api.auth import CurrentUser, Role, get_current_user
+from data_pipeline.database.models import User
 
 URL = "/api/v1/reports"
 
@@ -25,7 +25,7 @@ def generate(client, start, end):
     return response.json()
 
 
-def test_generate_works_out_the_figures(client, seeded, week):
+def test_generate_works_out_the_figures(client, seeded, week, account):
     start, end = week
     in_range = [i for i in seeded if start <= i.first_anomaly_at.date() <= end]
 
@@ -33,7 +33,7 @@ def test_generate_works_out_the_figures(client, seeded, week):
 
     summary = report["summary"]
     assert report["kind"] == "custom"
-    assert report["created_by"] == 1
+    assert report["created_by"] == account.user_id
     assert report["incidents"] == summary["incidents"] == len(in_range)
     outcomes = summary["outcomes"]
     assert outcomes["pending"] == sum(i.review is None for i in in_range)
@@ -71,7 +71,12 @@ def test_list_filters_by_kind(client, seeded, week):
     assert client.get(URL, params={"kind": "custom"}).json()["total"] == 1
 
 
-def test_download_is_locked_with_staff_id_and_date_of_birth(client, seeded, week):
+def test_download_is_locked_with_staff_id_and_date_of_birth(
+    client, seeded, week, account, postgres_session
+):
+    user = postgres_session.get(User, account.user_id)
+    user.staff_id, user.date_of_birth = "S0001", date(1990, 1, 1)
+    postgres_session.flush()
     report = generate(client, *week)
 
     response = client.get(f"{URL}/{report['id']}/download")
@@ -81,18 +86,15 @@ def test_download_is_locked_with_staff_id_and_date_of_birth(client, seeded, week
     reader = PdfReader(io.BytesIO(response.content))
     assert reader.is_encrypted
     assert not reader.decrypt("wrong")
-    # The dev user: staff ID S0001, born 1 Jan 1990.
+    # Staff ID S0001, born 1 Jan 1990.
     assert reader.decrypt("S000101011990")
     text = reader.pages[0].extract_text()
-    assert "Prepared for Dev User" in text
+    assert "Prepared for Test admin" in text
     assert f"Incidents flagged {report['incidents']}" in text
 
 
 def test_download_needs_a_staff_id(client, seeded, week):
     report = generate(client, *week)
-    client.app.dependency_overrides[get_current_user] = lambda: CurrentUser(
-        id=3, name="No ID", role=Role.ADMIN
-    )
 
     response = client.get(f"{URL}/{report['id']}/download")
 
@@ -129,9 +131,7 @@ def test_missing_report_returns_404(client, seeded):
         ("POST", f"{URL}/generate"),
     ],
 )
-def test_members_are_refused(client, seeded, method, path):
-    client.app.dependency_overrides[get_current_user] = lambda: CurrentUser(
-        id=2, name="Member", role=Role.MEMBER
-    )
+def test_staff_are_refused(client, seeded, sign_in_as_staff, method, path):
+    sign_in_as_staff()
 
     assert client.request(method, path, json={}).status_code == 403

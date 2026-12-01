@@ -45,19 +45,27 @@ TASKS_BY_EVENT = {
     # Putting something down is littering or leaving an item: often the bag itself is never
     # detected (dark bags, odd shapes), so the person's alert is the only chance to ask
     # about an unattended item.
-    "reach_down": ("littering", "unattended_items"),
-    "pose_action": ("littering", "unattended_items"),
+    # Smoking too, the mirror of the hand_to_face note below: the person dedup
+    # lets a reach-down or pose-action alert stand in for the smoking one on the
+    # same person, so the smoking question is never asked. 11 ICVL held-out
+    # smoking incidents were lost exactly this way (2026-11-18).
+    "reach_down": ("littering", "unattended_items", "smoking"),
+    "pose_action": ("littering", "unattended_items", "smoking"),
     "fast_motion": ("littering",),
     "static_object_left": ("littering", "unattended_items"),
     "object_appeared": ("littering", "unattended_items"),
     "unattended_object": ("unattended_items", "littering"),
     "sustained_presence": ("loitering", "smoking", "rough_sleeping"),
-    "long_presence": ("loitering", "rough_sleeping"),
+    "long_presence": ("loitering", "rough_sleeping", "smoking"),
     "near_camera": ("loitering",),
     # Littering too: the person dedup can let a smoking alert stand in for a reach-down
     # one on the same person (8 ICVL held-out littering incidents caught only this way,
     # 2026-11-10).
     "hand_to_face": ("smoking", "littering"),
+    # Littering too, for the reason given above hand_to_face: this cue wins the person
+    # dedup against reach_down and pose_action, and asking only about smoking silently
+    # dropped the littering question on 2 held-out events (2026-11-23).
+    "approach_and_pause": ("smoking", "littering"),
     "periodic_review": (
         "smoking",
         "littering",
@@ -91,9 +99,7 @@ def default_config(gate, device="cpu", imgsz=640):
     from vision_runtime.tracking.crop_check import weights_for
 
     weights = Path(os.environ.get("STAGE1_MODEL_DIR") or models_root() / "detectors")
-    # The calibration also crop-checks hand_to_face, but its weights
-    # (crop_check_hand_to_face.npz) are not in the repository yet; skip a check
-    # whose weights are missing instead of failing to start.
+    # Skip a crop check whose weights are missing instead of failing to start.
     checked = ("reach_down", "pose_action", "hand_to_face")
     missing = [rule for rule in checked if not weights_for(rule).is_file()]
     if missing:
@@ -103,7 +109,7 @@ def default_config(gate, device="cpu", imgsz=640):
     return gate.GateConfig(
         det_weights=str(weights / "yolo26s.pt"),
         pose_weights=str(weights / "yolo26s-pose.pt"),
-        rules=gate.DEFAULT_RULES + ("pose_action", "smoking"),
+        rules=gate.DEFAULT_RULES + ("pose_action", "smoking", "approach_pause"),
         inview_s=60.0,
         # Calibrated on the camera-disjoint split (notebooks/exp/eval/calib_chosen.json,
         # CALIB_LOG.md experiments 1-31 on feat/stage1-integration): 90.3 % of events on
@@ -123,9 +129,11 @@ def default_config(gate, device="cpu", imgsz=640):
         # Stillness rules re-report a person still present after 45 s.
         loiter_repeat_s=45.0,
         inview_repeat_s=45.0,
-        # Kept against the calibration, deliberately: 1.0 takes unattended items from
-        # 5/6 to 6/6 on the held-out cameras for +4.6 alerts/h on fit.
-        reach_refire_move_h=1.0,
+        # Left at the calibrated None. 1.0 was tried and reverted: on the held-out cameras it buys
+        # one event - unattended items 5/6 to 6/6, littering and loitering unchanged - for
+        # +14.1 alerts/h, i.e. 30 per recall point against a 7.7 bar. The +5 littering it gains on
+        # the tuned cameras does not appear on unseen ones (CALIB_LOG.md experiment 32).
+        reach_refire_move_h=None,
         pose_action_cooldown_s=15.0,
         # Smoking: count hand raises to the face (3 in 10 s), then its own crop check.
         smoke_count_raises=True,
@@ -178,6 +186,12 @@ class Stage1Detector:
         if not math.isfinite(safety_scan_seconds) or safety_scan_seconds < 0:
             raise ValueError("Safety scan interval must be finite and nonnegative")
         self.safety_scan_seconds = safety_scan_seconds
+        # Imported here, like this module's other vision_runtime imports: the data
+        # pipeline's own environment does not install vision_runtime, so a top-level
+        # import breaks collection of tests that only need the detector.
+        from vision_runtime.evidence import enabled_tasks
+
+        self.enabled_tasks = frozenset(enabled_tasks())
         self.next_review_s = None
         self.gate = gate or load_gate()
         self.cfg = cfg or default_config(self.gate)
@@ -285,6 +299,13 @@ class Stage1Detector:
     def _events(self, events, frame, observed_t):
         candidates = []
         for original in events:
+            tasks = [
+                task
+                for task in TASKS_BY_EVENT.get(original["event_type"], ())
+                if task in self.enabled_tasks
+            ]
+            if not tasks:
+                continue
             event = dict(original)
             image = event.pop("_frame", frame.image)
             event_t = float(event.pop("_t", event["timestamp_s"]))
@@ -322,9 +343,8 @@ class Stage1Detector:
                     event, image, self.stream, event_t - span, event_t, tag="_" + name
                 )
                 event["views"][name] = {"paths": paths, "times_s": times}
-            event["tasks"] = list(TASKS_BY_EVENT.get(event["event_type"], ()))
-            if event["tasks"]:
-                candidates.append(event)
+            event["tasks"] = tasks
+            candidates.append(event)
         self.writer.manifest.clear()
         return candidates
 
@@ -336,17 +356,26 @@ class Stage1Detector:
         t = (frame.timestamp_ms - self.start_ms) / 1000
         try:
             events = self.engine.flush()
-            h, w = frame.image.shape[:2]
-            events.append(
-                {
-                    "event_id": "final_scene",
-                    "event_type": "final_scene_review",
-                    "candidate_origin": "scheduled_scene_review",
-                    "timestamp_s": t,
-                    "frame_index": self.index - 1,
-                    "roi_box": [0, 0, w, h],
-                }
-            )
+            # The end-of-clip whole-frame look is a scheduled scene review just
+            # like periodic_review, so one switch governs both. On the 148 test
+            # videos with littering, loitering and smoking enabled it caught no
+            # incident a tracked rule missed, and 86 of the 88 windows that
+            # reached review matched no label. With unattended_items enabled it
+            # is the only route to 6 of the 9 labelled items, but as a
+            # whole-frame window with no tracked target or established
+            # ownership, which the strict standard does not count (3/9).
+            if self.safety_scan_seconds:
+                h, w = frame.image.shape[:2]
+                events.append(
+                    {
+                        "event_id": "final_scene",
+                        "event_type": "final_scene_review",
+                        "candidate_origin": "scheduled_scene_review",
+                        "timestamp_s": t,
+                        "frame_index": self.index - 1,
+                        "roi_box": [0, 0, w, h],
+                    }
+                )
             return self._events(events, frame, t)
         finally:
             self._close_pool()

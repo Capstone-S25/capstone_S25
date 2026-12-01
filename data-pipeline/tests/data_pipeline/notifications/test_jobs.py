@@ -1,5 +1,4 @@
 import io
-import json
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 
@@ -13,6 +12,7 @@ from data_pipeline.database.models import (
     PushSubscription,
     Report,
     ReportKind,
+    User,
 )
 from data_pipeline.database.repositories.alerts import raise_alert
 from data_pipeline.notifications.config import NotificationSettings
@@ -38,30 +38,33 @@ def scope(postgres_session):
 
 
 @pytest.fixture
-def recipients(tmp_path):
-    path = tmp_path / "recipients.json"
-    path.write_text(
-        json.dumps(
-            [
-                {
-                    "name": "Ada Admin",
-                    "email": "ada@example.com",
-                    "role": "admin",
-                    "staff_id": "S0009",
-                    "date_of_birth": "1985-03-04",
-                },
-                {"name": "Max Member", "email": "max@example.com", "role": "member"},
-            ]
-        )
+def recipients(postgres_session):
+    """An admin with a staff ID and date of birth, a staff member, and an
+    inactive admin who must get nothing."""
+    postgres_session.add_all(
+        [
+            User(
+                name="Ada Admin",
+                email="ada@example.com",
+                role="admin",
+                staff_id="S0009",
+                date_of_birth=date(1985, 3, 4),
+            ),
+            User(name="Max Staff", email="max@example.com", role="staff"),
+            User(
+                name="Old Admin",
+                email="old@example.com",
+                role="admin",
+                is_active=False,
+            ),
+        ]
     )
-    return path
+    postgres_session.flush()
 
 
 @pytest.fixture
 def settings(recipients):
-    return NotificationSettings(
-        vapid_public_key="pub", vapid_private_key="priv", recipients_file=recipients
-    )
+    return NotificationSettings(vapid_public_key="pub", vapid_private_key="priv")
 
 
 class Outbox:
@@ -167,7 +170,7 @@ def test_no_popups_without_vapid_keys(scope, postgres_session, incidents, recipi
 
     dispatch_alerts(
         scope,
-        NotificationSettings(recipients_file=recipients),
+        NotificationSettings(),
         send_push=outbox.push,
         send_email=outbox.email,
     )

@@ -31,10 +31,9 @@ const DEMO_DAILY = [
   { day: 'Mon', real: 6, false: 2 },
 ];
 const DEMO_TYPES = [
-  { type: 'Smoking', count: 30 },
-  { type: 'Littering', count: 26 },
-  { type: 'Loitering', count: 25 },
-  { type: 'Unattended item', count: 16 },
+  { type: 'Smoking', count: 36 },
+  { type: 'Littering', count: 33 },
+  { type: 'Loitering', count: 28 },
 ];
 const DEMO_ALERTS = { real: 68, dismissed: 29, pending: 7 };
 

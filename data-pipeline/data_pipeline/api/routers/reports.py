@@ -12,7 +12,7 @@ from data_pipeline.api.schemas.reports import (
     ReportListItem,
     ReportPage,
 )
-from data_pipeline.database.models import Report, ReportKind
+from data_pipeline.database.models import Report, ReportKind, User
 from data_pipeline.database.repositories import reports as repository
 from data_pipeline.reports.pdf import report_password, report_pdf
 
@@ -92,7 +92,8 @@ def download_report(
     DDMMYYYY. 409 if your account has no staff ID or date of birth.
     """
     report = _get(db, report_id)
-    if not admin.staff_id or not admin.date_of_birth:
+    account = db.get(User, admin.id)
+    if account is None or not account.staff_id or not account.date_of_birth:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             "Your account needs a staff ID and date of birth to lock the PDF",
@@ -103,8 +104,8 @@ def download_report(
         period_end=report.period_end,
         summary=report.summary,
         created_at=report.created_at,
-        reader=admin.name,
-        password=report_password(admin.staff_id, admin.date_of_birth),
+        reader=account.name,
+        password=report_password(account.staff_id, account.date_of_birth),
         incident_url=request.app.state.notification_settings.incident_url,
     )
     filename = (

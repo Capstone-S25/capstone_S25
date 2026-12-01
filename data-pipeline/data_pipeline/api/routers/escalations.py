@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from data_pipeline.api import audit
 from data_pipeline.api.auth import CurrentUser, require_admin
 from data_pipeline.api.database import get_db
 from data_pipeline.api.schemas.escalations import (
@@ -99,7 +100,7 @@ def settle_incident(
     """Settle an escalated incident as resolved or dismissed (#25).
 
     Each incident is settled once; change it with PATCH /settlements/{id}.
-    TODO: Write an audit log entry once Person A's helper exists.
+    The settlement is written to the audit trail.
     """
     incident = repository.get_incident_for_settling(db, incident_id)
     if incident is None:
@@ -120,7 +121,16 @@ def settle_incident(
             status.HTTP_409_CONFLICT,
             "Incident already settled; edit the existing settlement instead",
         )
-    return Settlement.model_validate(settlement)
+    result = Settlement.model_validate(settlement)
+    audit.record(
+        db,
+        actor_id=admin.id,
+        action="create",
+        entity_type="settlement",
+        entity_id=settlement.id,
+        new=result.model_dump(include={"incident_id", "outcome", "notes"}),
+    )
+    return result
 
 
 @router.patch("/settlements/{settlement_id}", response_model=Settlement)
@@ -129,15 +139,23 @@ def edit_settlement(
 ) -> Settlement:
     """Edit a settlement, recording who edited it and when (#26).
 
-    TODO: Write an audit log entry (old -> new) once Person A's helper exists.
+    The audit trail gets the old and new values of what changed.
     """
     settlement = repository.get_settlement(db, settlement_id)
     if settlement is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Settlement not found")
+    changes = body.model_dump(exclude_unset=True)
+    old = {name: getattr(settlement, name) for name in changes}
     settlement = repository.update_settlement(
+        db, settlement, updated_by=admin.id, **changes
+    )
+    audit.record(
         db,
-        settlement,
-        updated_by=admin.id,
-        **body.model_dump(exclude_unset=True),
+        actor_id=admin.id,
+        action="update",
+        entity_type="settlement",
+        entity_id=settlement.id,
+        old=old,
+        new={name: getattr(settlement, name) for name in changes},
     )
     return Settlement.model_validate(settlement)

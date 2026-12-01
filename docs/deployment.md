@@ -4,10 +4,17 @@
 model importer; it contains no dataset acquisition, training or evaluation code.
 Run it from a complete checkout of `feat/vision-app-integration`.
 
-## Default upload demo
+## Default start: the dashboard
+
+> **20 November 2026.** The Streamlit upload/webcam page is retired; plain
+> `start` now serves the API and dashboard on port 8000, and setup always
+> prepares the database. The models are optional: without them every command
+> warns and continues, and camera backends record only. Notes further down
+> that mention port 8501, Streamlit or uploads describe the earlier page.
 
 Prerequisites: Python **3.12** with `venv`/`ensurepip`, an **x86_64 Linux**
-machine, network access for Python package installation, and the separately
+machine, network access for Python package installation, PostgreSQL with
+`pgvector` (or Docker Compose), and, for detection, the separately
 transferred model archive. The pinned wheel configuration also accepts x86_64
 Windows, but Linux is the tested platform. macOS/ARM and other Python versions
 require a separately validated dependency set. A GPU is not required.
@@ -17,21 +24,12 @@ python3.12 deploy.py setup --bundle /path/to/capstone-mobileclip2-s2-cpu-2026110
 python3.12 deploy.py start
 ```
 
-Open `http://localhost:8501`. Startup runs headlessly without Streamlit's
-first-run email prompt. Stop it with Ctrl+C. To change the localhost port:
+Open `http://localhost:8000/staff/home`. Stop it with Ctrl+C. To change the
+port:
 
 ```bash
-python3.12 deploy.py start --port 8502
+python3.12 deploy.py start --api-port 8080
 ```
-
-For a built-in/USB webcam, select **Live camera**, select an index (usually 0),
-then **Start camera**. The device belongs to the Streamlit host; this is not
-browser webcam streaming from a remote client. Local webcam capture uses the
-already installed OpenCV and needs no PostgreSQL/Docker/FFmpeg executable.
-Stop/Clear controls, bounded latest-frame work, evidence age, temporary rolling
-evidence and disconnect shutdown are described in the README. Operating-system
-camera permissions/device access must be available. Physical camera hardware
-has not been validated on this development host.
 
 Setup performs the following steps:
 
@@ -46,10 +44,12 @@ Setup performs the following steps:
 4. Imports only the 15 allowlisted model files, verifying sizes, hashes,
    pretrained revision, completeness and training definitions. Existing model
    storage is verified and preserved; it is never silently replaced.
+   Without `--bundle` and without installed models, it warns and continues.
 5. Runs actual CPU classifier inference and checks temporal abstention, YOLO,
    pose, ByteTrack and the fitted proposal checks on small synthetic inputs.
-   This is execution validation, not a model accuracy benchmark.
-6. If requested, prepares the camera database and verifies its migration head.
+   This is execution validation, not a model accuracy benchmark. Skipped
+   when no models are installed.
+6. Prepares the database and verifies its migration head.
 
 The archive checksum is taken from `--sha256`, the adjacent `.sha256` sidecar,
 or the tool's pinned checksum for the original 3 November archive, in that order.
@@ -154,14 +154,24 @@ variant. Existing model licenses and measured runtime limitations still apply.
 
 `tools/build_deployment.py` assembles one folder with the application at the
 current commit, all models (including `ensemble-20261116`), the built
-dashboard, Python wheels for an offline install, and optionally Gemma 4 E4B
-(4-bit) with a CPU build of the llama.cpp server. Its `START_HERE.md`
+dashboard, Python wheels for an offline install, and optionally a 4-bit
+review model with a CPU build of the llama.cpp server: Qwen 3.5-4B by default
+(`--reviewer qwen35-4b`), or Gemma 4 E4B (`--reviewer gemma4-e4b`). The
+`gemma/` folder and the `GEMMA_*` settings keep their names for either model.
+On 592 held-out windows asked the application's way, Qwen 3.5-4B reached macro
+F1 0.600 against Gemma E4B's 0.406. It is slower: on 30 reviews replayed from
+the application (8 CPU threads, one review at a time) the median was 22.3 s
+against Gemma's 17.3 s, because Qwen reads a 640x360 frame as about 220 image
+tokens and Gemma as about 120; both servers peaked near 11 GiB. If reviews fall
+behind on a slower machine, set `GEMMA_LOCAL_IMAGE_TOKENS=160` in `.env`
+(18.2 s, macro F1 0.554). Its `START_HERE.md`
 (`docs/START_HERE.md` here) is the operator guide.
 
 ```bash
 python tools/build_deployment.py dist/capstone-cpu-deployment-20261116 \
     --ensemble-export /path/to/bundle_v11 --hf-cache ~/.cache/huggingface/hub \
-    --gemma-weights /path/to/gemma-4-E4B-it-qat-q4_0 --llama /path/to/llama-b11925 \
+    --reviewer qwen35-4b --gemma-weights /path/to/Qwen3.5-4B-GGUF \
+    --llama /path/to/llama-b11925 \
     --wheels --archive
 ```
 
@@ -183,8 +193,12 @@ What `deploy.py` does with such a folder:
   camera backend together. Ctrl+C stops the camera backend first so queued
   Gemma reviews can finish, then the rest. The Gemma server's output goes to
   `.local/deploy/logs/gemma_server.log`.
-- `start --dashboard` alone serves the API and dashboard; plain `start` is
-  still the Streamlit upload page.
+- `start` (or `start --dashboard`) alone serves the API and dashboard.
+- `create-admin --name ... --email ... --staff-id ...` creates the first
+  dashboard account (it asks for the password); `setup`, `check` and `start`
+  warn while no account exists. A bundle built with `--wheels-from` an older
+  bundle lacks the account packages (`argon2-cffi`, `psycopg-pool`,
+  `email-validator`, `pwinput`); rebuild its wheels with `--wheels`.
 
 Gemma reviews only windows the screening classifier flags, and one behaviour
 on one camera at most once per `GEMMA_CONFIRM_INTERVAL_S` (30 s of video) and

@@ -1,16 +1,18 @@
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import ColumnElement, exists, func, select
+from sqlalchemy import ColumnElement, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from data_pipeline.database.models import (
+    AuditLogEntry,
     Detection,
     Incident,
     Review,
     ReviewOutcome,
     Severity,
+    User,
     VLMResult,
 )
 
@@ -239,3 +241,33 @@ def list_flagged_detections(db: Session, incident_id: int) -> list[Detection]:
         .order_by(Detection.detected_at, Detection.id)
     )
     return list(db.scalars(statement))
+
+
+def edit_history(
+    db: Session, incident: Incident
+) -> list[tuple[AuditLogEntry, str | None]]:
+    """Audit entries for an incident's review and settlement, oldest first.
+
+    Returns:
+        (entry, the name of who made it or None) pairs.
+    """
+    targets = []
+    if incident.review is not None:
+        targets.append(
+            (AuditLogEntry.entity_type == "review")
+            & (AuditLogEntry.entity_id == str(incident.review.id))
+        )
+    if incident.settlement is not None:
+        targets.append(
+            (AuditLogEntry.entity_type == "settlement")
+            & (AuditLogEntry.entity_id == str(incident.settlement.id))
+        )
+    if not targets:
+        return []
+    statement = (
+        select(AuditLogEntry, User.name)
+        .outerjoin(User, User.user_id == AuditLogEntry.actor_user_id)
+        .where(or_(*targets))
+        .order_by(AuditLogEntry.occurred_at, AuditLogEntry.audit_id)
+    )
+    return [(entry, name) for entry, name in db.execute(statement)]

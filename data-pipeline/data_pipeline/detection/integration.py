@@ -51,9 +51,11 @@ class VisionPipeline:
             fps=fps,
             cfg=default_config(gate, device),
             gate=gate,
-            safety_scan_seconds=10,
+            safety_scan_seconds=0,
         )
-        self.worker = ScreeningQueue(classifier, self.store, confirmation)
+        self.worker = ScreeningQueue(
+            classifier, self.store, confirmation, publish_task_results=True
+        )
         # One tracking session per pipeline run; the streaming worker's frames
         # carry no recording session or segment.
         self.session_id = uuid4()
